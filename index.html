@@ -157,23 +157,19 @@
         </div>
         <div class="field">
           <label for="category">Categoria</label>
-          <input id="category" name="category" list="categories" maxlength="50"
-                 placeholder="Ex.: Insumos" required aria-describedby="category-error">
+          <select id="category" name="category" required aria-describedby="category-error"></select>
           <p class="field-error" id="category-error" hidden></p>
-          <datalist id="categories">
-            <option value="Sementes"></option>
-            <option value="Transporte"></option>
-            <option value="Insumos"></option>
-            <option value="Venda"></option>
-            <option value="Outros"></option>
-          </datalist>
         </div>
+      </div>
+      <div class="field movement-description" id="new-category-field" hidden>
+        <label for="new-category">Nome da nova categoria</label>
+        <input id="new-category" name="newCategory" maxlength="50" disabled aria-describedby="new-category-error">
+        <p class="field-error" id="new-category-error" hidden></p>
       </div>
       <div class="field movement-description">
         <label for="description">Descrição</label>
         <input id="description" name="description" type="text" maxlength="100"
-               placeholder="Ex.: Adubo" required autofocus aria-describedby="description-error">
-        <p class="field-error" id="description-error" hidden></p>
+               placeholder="Ex.: Adubo">
       </div>
       <div class="field-pair">
         <div class="field">

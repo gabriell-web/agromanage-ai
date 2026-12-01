@@ -16,7 +16,7 @@ No Windows, use `py -m http.server 8000` caso o Python esteja disponível pelo c
 2. Abra **Plantio de milho** e filtre de **01/11/2026** a **30/11/2026**. O resumo inclui R$ 650,00 em receitas, R$ 250,00 em despesas e R$ 400,00 de resultado simples.
 3. Em **Lançamentos**, consulte os registros do período e a origem. Use **Editar** para corrigir um lançamento. O valor e os demais detalhes anteriores ficam no histórico de correções.
 4. Em **Partilha**, experimente os 60% e 40% do exemplo. O cálculo deve mostrar R$ 240,00 e R$ 160,00. Digite 39% no segundo campo para testar a mensagem quando a soma fica em 99%.
-5. Para testar um lançamento sem alterar o exemplo, use **Cadastrar roça** e abra a nova roça. Em **Registrar lançamento**, escolha receita ou despesa e preencha categoria, descrição, valor e data. A atividade é selecionada ao abrir a roça.
+5. Para testar um lançamento sem alterar o exemplo, use **Cadastrar roça** e abra a nova roça. Em **Registrar lançamento**, escolha receita ou despesa, confira a categoria, preencha o valor e ajuste a data se precisar. A receita começa com a categoria **Venda**. A descrição é opcional. Em **Outra (criar categoria)**, você pode adicionar uma opção que será lembrada neste navegador. A atividade é selecionada ao abrir a roça.
 
 Os dados ficam no navegador em que foram registrados. Os lançamentos anteriores da roça de exemplo aparecem em **Plantio de milho (registros anteriores)**. Para repetir a demonstração desde o começo, abra uma nova sessão privada.
 

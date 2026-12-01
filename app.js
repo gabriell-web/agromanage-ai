@@ -13,6 +13,12 @@ const DEMO_ORIGIN = "Cenário fictício da orientação";
 const TEST_ORIGIN = "Lançamento de teste neste navegador";
 const LEGACY_ORIGIN = "Registro da versão anterior";
 const MOVEMENT_TYPES = { despesa: "Despesa", receita: "Receita" };
+const DEFAULT_CATEGORIES = {
+  receita: ["Venda"],
+  despesa: ["Insumos", "Sementes", "Fertilizantes", "Mão de obra", "Maquinário", "Transporte", "Irrigação"],
+};
+const OTHER_CATEGORY = "nova-categoria";
+const customCategories = new Map();
 const DEMO_MOVEMENTS = [
   ["M001", "2026-11-23", "despesa", "Sementes", "Compra de sementes", 12000],
   ["M002", "2026-11-25", "despesa", "Transporte", "Transporte de insumos", 8000],
@@ -58,6 +64,7 @@ const amount = form.elements.amount;
 const date = form.elements.date;
 const movementType = form.elements.type;
 const category = form.elements.category;
+const newCategory = form.elements.newCategory;
 const periodForm = document.querySelector("#period-form");
 const periodError = document.querySelector("#period-error");
 const shareForm = document.querySelector("#share-form");
@@ -106,7 +113,7 @@ function parseAmount(value) {
 }
 
 function validAmountAndDate(item) {
-  return item && typeof item.description === "string" && item.description.trim().length > 0
+  return item && typeof item.description === "string"
     && item.description.length <= 100 && Number.isSafeInteger(item.amountCents)
     && item.amountCents > 0 && item.amountCents <= MAX_TOTAL_CENTS
     && typeof item.date === "string" && isValidDate(item.date);
@@ -230,12 +237,13 @@ function formatDate(value) {
 
 function movementRow(item) {
   const row = element("li", "expense");
+  const title = item.description || item.category;
   const details = element("div", "movement-details");
   const time = element("time", "expense-date", formatDate(item.date));
   time.dateTime = item.date;
   details.append(
-    element("p", "expense-description", item.description),
-    element("p", "movement-meta", MOVEMENT_TYPES[item.type] + " · " + item.category),
+    element("p", "expense-description", title),
+    element("p", "movement-meta", item.description ? MOVEMENT_TYPES[item.type] + " · " + item.category : MOVEMENT_TYPES[item.type]),
     time,
     element("p", "movement-meta", item.origin),
   );
@@ -244,7 +252,7 @@ function movementRow(item) {
   const edit = element("button", "button button-edit", "Editar");
   edit.type = "button";
   edit.dataset.movementId = item.id;
-  edit.setAttribute("aria-label", "Editar lançamento: " + item.description);
+  edit.setAttribute("aria-label", "Editar lançamento: " + title);
   edit.addEventListener("click", () => openForm(item, edit));
   actions.append(element("span", "expense-amount amount-" + item.type, brl.format(item.amountCents / 100)), edit);
   row.append(details, actions);
@@ -255,7 +263,7 @@ function movementRow(item) {
     const versions = element("ol", "history-list");
     for (const previous of [...item.revisions].reverse()) {
       const changed = new Date(previous.changedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-      const record = `${changed} — antes: ${previous.description}, ${MOVEMENT_TYPES[previous.type].toLowerCase()}, `
+      const record = `${changed} — antes: ${previous.description ? previous.description + ", " : ""}${MOVEMENT_TYPES[previous.type].toLowerCase()}, `
         + `${previous.category}, ${formatDate(previous.date)}, ${brl.format(previous.amountCents / 100)}`;
       versions.append(element("li", "history-entry", record));
     }
@@ -320,22 +328,69 @@ function fieldError(input, message = "") {
   else input.removeAttribute("aria-invalid");
 }
 
+function categoryKey(type) {
+  return "agromanage.categories.v1." + type;
+}
+
+function savedCategories(type) {
+  if (storageAvailable) {
+    const saved = loadRecords(categoryKey(type), null, item => validId(item) && item.id.trim().length > 0 && item.id.length <= 50);
+    if (saved) return saved;
+  }
+  return customCategories.get(type) ?? [];
+}
+
+function categoryNames(type, previous) {
+  return [...new Set([...DEFAULT_CATEGORIES[type], ...savedCategories(type).map(item => item.id), ...(previous ? [previous] : [])])];
+}
+
+function updateNewCategory() {
+  const isNew = category.value === OTHER_CATEGORY;
+  document.querySelector("#new-category-field").hidden = !isNew;
+  newCategory.disabled = !isNew;
+  newCategory.required = isNew;
+  fieldError(newCategory);
+}
+
+function configureCategories(previous) {
+  const type = movementType.value;
+  const names = categoryNames(type, previous);
+  category.replaceChildren(
+    new Option("Escolher categoria", ""),
+    ...names.map(name => new Option(name, "categoria:" + name)),
+    new Option("Outra (criar categoria)", OTHER_CATEGORY),
+  );
+  category.value = previous ? "categoria:" + previous : type === "receita" ? "categoria:Venda" : "";
+  newCategory.value = "";
+  fieldError(category);
+  updateNewCategory();
+  document.querySelector('label[for="description"]').textContent = type === "receita" ? "O que vendeu? (opcional)" : "Descrição (opcional)";
+  description.placeholder = type === "receita" ? (activeField.crop ? "Ex.: " + activeField.crop : "Ex.: Feijão") : "Ex.: Adubo";
+}
+
+movementType.addEventListener("change", () => configureCategories());
+category.addEventListener("change", () => {
+  fieldError(category);
+  updateNewCategory();
+});
+
 function openForm(item, trigger) {
   editingMovement = item;
   focusAfterClose = trigger;
   feedback.textContent = "";
   form.reset();
-  for (const input of [category, description, amount, date]) fieldError(input);
+  for (const input of [category, newCategory, amount, date]) fieldError(input);
 
   document.querySelector("#dialog-title").textContent = item ? "Editar lançamento" : "Registrar lançamento";
   document.querySelector("#movement-field").textContent = activeField.name;
   saveButton.textContent = item ? "Salvar correção" : "Salvar lançamento";
   movementType.value = item?.type ?? "despesa";
-  category.value = item?.category ?? "";
+  configureCategories(item?.category);
   description.value = item?.description ?? "";
   amount.value = item ? decimal.format(item.amountCents / 100) : "";
   date.value = item?.date ?? today();
   dialog.showModal();
+  movementType.focus();
 }
 
 addButton.addEventListener("click", () => openForm(null, addButton));
@@ -344,7 +399,7 @@ dialog.addEventListener("close", () => {
   (focusAfterClose.isConnected ? focusAfterClose : addButton).focus();
 });
 
-for (const input of [category, description, amount, date]) {
+for (const input of [newCategory, amount, date]) {
   input.addEventListener("input", () => fieldError(input));
 }
 
@@ -356,7 +411,7 @@ function sameDetails(before, after) {
   return Object.entries(movementDetails(before)).every(([key, value]) => value === after[key]);
 }
 
-function saveMovement(field, detail, previous) {
+function saveMovement(field, detail, previous, createCategory) {
   if (!dialog.open || activeField?.id !== field.id) return;
   const current = storageAvailable ? loadMovements(field) : movements;
   const matching = previous && current.find(item => item.id === previous.id);
@@ -368,6 +423,10 @@ function saveMovement(field, detail, previous) {
     feedback.textContent = "Esse lançamento mudou em outra aba. Abra a versão atual para corrigir.";
     return;
   }
+  const normalize = name => name.normalize("NFC").toLocaleLowerCase("pt-BR");
+  const known = createCategory && categoryNames(detail.type, previous?.type === detail.type ? previous.category : undefined)
+    .find(name => normalize(name) === normalize(detail.category));
+  if (known) detail.category = known;
   if (matching && sameDetails(matching, detail)) {
     dialog.close();
     feedback.textContent = "Os valores continuam iguais.";
@@ -387,6 +446,11 @@ function saveMovement(field, detail, previous) {
     return;
   }
   persist(keyFor(MOVEMENTS_KEY, field), next);
+  if (createCategory && !known) {
+    const categories = [...savedCategories(detail.type), { id: detail.category }];
+    customCategories.set(detail.type, categories);
+    persist(categoryKey(detail.type), categories);
+  }
   movements = next;
   movementCache.set(field.id, next);
   showView("movements");
@@ -404,11 +468,12 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   if (saveButton.disabled) return;
   const enteredDescription = description.value.trim();
-  const enteredCategory = category.value.trim();
+  const createCategory = category.value === OTHER_CATEGORY;
+  const enteredCategory = createCategory ? newCategory.value.trim() : category.value.slice("categoria:".length);
   const cents = parseAmount(amount.value);
   const validDate = isValidDate(date.value);
-  fieldError(category, enteredCategory ? "" : "Informe uma categoria, como Venda ou Insumos.");
-  fieldError(description, enteredDescription ? "" : "Descreva a receita ou despesa.");
+  fieldError(category, category.value ? "" : "Escolha uma categoria.");
+  fieldError(newCategory, createCategory && !enteredCategory ? "Informe o nome da nova categoria." : "");
   fieldError(amount, cents === null ? "Informe um valor maior que zero, como 20,50." : "");
   fieldError(date, validDate ? "" : "Informe uma data válida.");
 
@@ -421,12 +486,12 @@ form.addEventListener("submit", async event => {
   const field = activeField;
   const previous = editingMovement;
   const detail = { type: movementType.value, category: enteredCategory, description: enteredDescription, amountCents: cents, date: date.value };
-  const save = () => saveMovement(field, detail, previous);
+  const save = () => saveMovement(field, detail, previous, createCategory);
   saveButton.disabled = true;
   try {
     // Em origens compatíveis, duas abas não gravam a mesma roça ao mesmo tempo.
     if (location.protocol !== "file:" && navigator.locks && storageAvailable) {
-      await navigator.locks.request(keyFor(MOVEMENTS_KEY, field), save);
+      await navigator.locks.request(MOVEMENTS_KEY, save);
     } else {
       save();
     }
