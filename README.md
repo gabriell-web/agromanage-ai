@@ -1,6 +1,6 @@
 # AgroManage AI
 
-Protótipo de registro e consulta de despesas agrícolas do Lab-IA Sertão Twin, na UNIVASF em Salgueiro–PE. A demonstração usa a atividade fictícia **Plantio de milho**.
+Protótipo do Lab-IA Sertão Twin, na UNIVASF em Salgueiro–PE, para registrar receitas e despesas, consultar o resultado simples e simular a partilha por roça. A demonstração usa a atividade fictícia **Plantio de milho**.
 
 ## Experimentar
 
@@ -13,12 +13,12 @@ python3 -m http.server 8000
 No Windows, use `py -m http.server 8000` caso o Python esteja disponível pelo comando `py`. Abra [localhost:8000](http://localhost:8000). A demonstração roda em HTML, CSS e JavaScript e usa o logo incluído no repositório.
 
 1. Clique em **Entrar com conta de teste**. A entrada é simulada.
-2. Em **Minhas roças**, clique em **Cadastrar roça**. Informe um nome fictício. Cultura e município são opcionais.
-3. Abra a roça cadastrada e registre uma despesa. Cada roça tem seus próprios lançamentos.
-4. Abra **Plantio de milho** para repetir o cenário da demonstração. Some R$ 80,00 de adubo aos R$ 20,00 de transporte. Depois, corrija o adubo para R$ 65,00 e confira o total de R$ 85,00.
-5. Recarregue a página para conferir a persistência. Use **Sair da demonstração** para voltar à entrada.
+2. Abra **Plantio de milho** e filtre de **01/11/2026** a **30/11/2026**. O resumo inclui R$ 650,00 em receitas, R$ 250,00 em despesas e R$ 400,00 de resultado simples.
+3. Em **Lançamentos**, consulte os registros do período e a origem. Use **Editar** para corrigir um lançamento. O valor e os demais detalhes anteriores ficam no histórico de correções.
+4. Em **Partilha**, experimente os 60% e 40% do exemplo. O cálculo deve mostrar R$ 240,00 e R$ 160,00. Digite 39% no segundo campo para testar a mensagem quando a soma fica em 99%.
+5. Para testar um lançamento sem alterar o exemplo, use **Cadastrar roça** e abra a nova roça. Em **Registrar lançamento**, escolha receita ou despesa e preencha categoria, descrição, valor e data. A atividade é selecionada ao abrir a roça.
 
-Os dados ficam no navegador em que foram registrados. Para repetir a demonstração desde o começo, abra a página em uma sessão privada nova.
+Os dados ficam no navegador em que foram registrados. Os lançamentos anteriores da roça de exemplo aparecem em **Plantio de milho (registros anteriores)**. Para repetir a demonstração desde o começo, abra uma nova sessão privada.
 
 ## Estrutura
 
@@ -26,9 +26,9 @@ Os dados ficam no navegador em que foram registrados. Para repetir a demonstraç
 | --- | --- |
 | `index.html` | Estrutura da tela e do formulário |
 | `styles.css` | Identidade visual e adaptação para celular |
-| `app.js` | Validação, cálculo em centavos e armazenamento local |
+| `app.js` | Cadastro, filtro, correções, resumo, simulação de partilha e armazenamento local |
 | [assets/](assets/) | Logo e identidade visual |
-| [docs/requisitos.md](docs/requisitos.md) | Escopo e roteiro da primeira demonstração |
+| [docs/requisitos.md](docs/requisitos.md) | Matriz, cenário fictício e resultados dos testes |
 | [docs/design.md](docs/design.md) | Decisões de interface, referências de IHC e roteiro de avaliação |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Como colaborar |
 

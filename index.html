@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f5ed">
   <title>AgroManage AI</title>
-  <meta name="description" content="Protótipo do AgroManage AI para registrar e acompanhar despesas agrícolas.">
+  <meta name="description" content="Protótipo do AgroManage AI para registrar receitas e despesas e simular a partilha da produção.">
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
@@ -21,7 +21,7 @@
   <main class="page" id="conteudo" tabindex="-1">
     <section class="welcome ledger" id="login-screen" aria-labelledby="login-title">
       <h1 id="login-title" tabindex="-1">Entrar no AgroManage AI</h1>
-      <p>Use a conta de teste para cadastrar roças e acompanhar despesas.</p>
+      <p>Use a conta de teste para cadastrar roças e acompanhar receitas e despesas.</p>
       <button class="button button-primary" type="button" id="login">Entrar com conta de teste</button>
     </section>
 
@@ -35,34 +35,85 @@
       <ul class="field-list" id="fields" aria-label="Roças cadastradas" role="list"></ul>
     </section>
 
-    <section id="expenses-screen" aria-labelledby="field-title" hidden>
+    <section id="activity-screen" aria-labelledby="field-title" hidden>
       <div class="screen-heading">
         <h1 id="field-title" tabindex="-1"></h1>
         <button class="button button-secondary" type="button" id="back-fields">Voltar para minhas roças</button>
       </div>
 
-      <section class="summary" aria-labelledby="summary-title">
-        <div class="summary-text">
-          <h2 id="summary-title">Total de despesas</h2>
-          <p class="summary-amount" id="total">R$ 0,00</p>
-          <p class="summary-count" id="count"></p>
-        </div>
-        <button class="button button-add" type="button" id="add-expense">
-          <span aria-hidden="true">+</span> Adicionar despesa
-        </button>
-      </section>
+      <div class="activity-toolbar">
+        <nav class="activity-nav" aria-label="Acompanhar roça">
+          <button class="button button-view" type="button" data-view="summary" aria-controls="summary-view" aria-pressed="true">Resumo</button>
+          <button class="button button-view" type="button" data-view="movements" aria-controls="movements-view" aria-pressed="false">Lançamentos</button>
+          <button class="button button-view" type="button" data-view="shares" aria-controls="shares-view" aria-pressed="false">Partilha</button>
+        </nav>
+        <button class="button button-primary" type="button" id="add-movement">Registrar lançamento</button>
+      </div>
 
+      <form class="period-form" id="period-form" aria-label="Filtrar por período" novalidate>
+        <div class="field">
+          <label for="start-date">De</label>
+          <input id="start-date" name="start" type="date" aria-describedby="period-error">
+        </div>
+        <div class="field">
+          <label for="end-date">Até</label>
+          <input id="end-date" name="end" type="date" aria-describedby="period-error">
+        </div>
+        <button class="button button-secondary" type="submit">Filtrar</button>
+        <button class="button button-clear" type="button" id="clear-period">Limpar</button>
+      </form>
+      <p class="field-error" id="period-error" role="alert" hidden></p>
+      <p class="period-note" id="period-note" role="status" aria-atomic="true"></p>
       <p class="status" id="feedback" role="status" aria-atomic="true"></p>
 
-      <section class="ledger" aria-labelledby="ledger-title">
-        <h2 id="ledger-title">Despesas registradas</h2>
-        <ul class="expense-list" id="expenses" role="list"></ul>
-        <p class="empty" id="empty" hidden>Nenhuma despesa registrada.</p>
+      <section id="summary-view" aria-labelledby="summary-title">
+        <div class="summary">
+          <div class="summary-text">
+            <h2 id="summary-title">Resultado simples</h2>
+            <p class="summary-amount" id="total">R$ 0,00</p>
+            <p class="summary-count">Receitas menos as despesas do período.</p>
+          </div>
+          <dl class="totals-chart" aria-label="Comparação entre receitas e despesas">
+            <div>
+              <dt>Receitas</dt>
+              <dd><span id="income-total">R$ 0,00</span><span class="bar-track" aria-hidden="true"><span class="bar bar-income" id="income-bar"></span></span></dd>
+            </div>
+            <div>
+              <dt>Despesas</dt>
+              <dd><span id="expense-total">R$ 0,00</span><span class="bar-track" aria-hidden="true"><span class="bar bar-expense" id="expense-bar"></span></span></dd>
+            </div>
+          </dl>
+        </div>
+        <p class="period-note" id="summary-source"></p>
+      </section>
+
+      <section class="ledger" id="movements-view" aria-labelledby="ledger-title" hidden>
+        <h2 id="ledger-title">Lançamentos do período</h2>
+        <ul class="expense-list" id="movements" role="list"></ul>
+        <p class="empty" id="empty" hidden>Nenhum lançamento nesse período.</p>
+      </section>
+
+      <section class="ledger share-ledger" id="shares-view" aria-labelledby="shares-title" hidden>
+        <h2 id="shares-title">Simular partilha</h2>
+        <p id="share-base" class="share-base"></p>
+        <p class="period-note">Informe os percentuais combinados entre os participantes fictícios. A soma precisa ser 100%.</p>
+        <form id="share-form" novalidate>
+          <div class="share-people" id="share-people"></div>
+          <div class="form-actions share-actions">
+            <button class="button button-secondary" type="button" id="add-person">Adicionar participante</button>
+            <button class="button button-primary" type="submit">Calcular partilha</button>
+          </div>
+          <p class="field-error" id="share-error" role="alert" hidden></p>
+        </form>
+        <div id="share-result" role="status" aria-atomic="true" hidden>
+          <h3>Valores simulados</h3>
+          <dl class="share-values" id="share-values"></dl>
+        </div>
       </section>
     </section>
 
     <p class="status status-warning" id="storage-warning" role="status" aria-atomic="true"></p>
-    <p class="local-note">Os registros desta demonstração ficam neste navegador.</p>
+    <p class="local-note">Os registros e as regras de partilha desta demonstração ficam neste navegador.</p>
     <noscript><p>Ative o JavaScript para usar a demonstração.</p></noscript>
   </main>
 
@@ -92,10 +143,33 @@
     </form>
   </dialog>
 
-  <dialog class="expense-dialog" id="expense-dialog" aria-labelledby="dialog-title">
-    <form id="expense-form" novalidate>
-      <h2 id="dialog-title">Adicionar despesa</h2>
-      <div class="field">
+  <dialog class="expense-dialog" id="movement-dialog" aria-labelledby="dialog-title">
+    <form id="movement-form" novalidate>
+      <h2 id="dialog-title">Registrar lançamento</h2>
+      <p class="dialog-context" id="movement-field"></p>
+      <div class="field-pair">
+        <div class="field">
+          <label for="movement-type">Tipo</label>
+          <select id="movement-type" name="type" required>
+            <option value="despesa">Despesa</option>
+            <option value="receita">Receita</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="category">Categoria</label>
+          <input id="category" name="category" list="categories" maxlength="50"
+                 placeholder="Ex.: Insumos" required aria-describedby="category-error">
+          <p class="field-error" id="category-error" hidden></p>
+          <datalist id="categories">
+            <option value="Sementes"></option>
+            <option value="Transporte"></option>
+            <option value="Insumos"></option>
+            <option value="Venda"></option>
+            <option value="Outros"></option>
+          </datalist>
+        </div>
+      </div>
+      <div class="field movement-description">
         <label for="description">Descrição</label>
         <input id="description" name="description" type="text" maxlength="100"
                placeholder="Ex.: Adubo" required autofocus aria-describedby="description-error">
@@ -116,7 +190,7 @@
       </div>
       <div class="form-actions">
         <button class="button button-secondary" type="button" id="cancel">Cancelar</button>
-        <button class="button button-primary" type="submit" id="save">Salvar despesa</button>
+        <button class="button button-primary" type="submit" id="save">Salvar lançamento</button>
       </div>
     </form>
   </dialog>

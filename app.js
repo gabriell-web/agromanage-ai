@@ -1,10 +1,30 @@
 "use strict";
 
 const EXPENSES_KEY = "agromanage.expenses.v1";
+const MOVEMENTS_KEY = "agromanage.movements.v2";
+const SHARE_RULE_KEY = "agromanage.shares.v1";
 const FIELDS_KEY = "agromanage.fields.v1";
 const SESSION_KEY = "agromanage.demo-session.v1";
-const EXAMPLE_FIELD = { id: "milho-demo", name: "Plantio de milho", crop: "Milho", city: "" };
+const EXAMPLE_FIELD = { id: "milho-demo-20261204", name: "Plantio de milho", crop: "Milho", city: "" };
+const LEGACY_EXAMPLE_FIELD = { id: "milho-demo", name: "Plantio de milho (registros anteriores)", crop: "Milho", city: "" };
 const MAX_TOTAL_CENTS = 99_999_999_999;
+const FULL_SHARE = 10_000;
+const DEMO_ORIGIN = "Cenário fictício da orientação";
+const TEST_ORIGIN = "Lançamento de teste neste navegador";
+const LEGACY_ORIGIN = "Registro da versão anterior";
+const MOVEMENT_TYPES = { despesa: "Despesa", receita: "Receita" };
+const DEMO_MOVEMENTS = [
+  ["M001", "2026-11-23", "despesa", "Sementes", "Compra de sementes", 12000],
+  ["M002", "2026-11-25", "despesa", "Transporte", "Transporte de insumos", 8000],
+  ["M003", "2026-11-27", "despesa", "Insumos", "Compra de insumos", 5000],
+  ["M004", "2026-11-30", "receita", "Venda", "Venda da produção", 65000],
+].map(([id, date, type, category, description, amountCents]) => ({
+  id, date, type, category, description, amountCents, origin: DEMO_ORIGIN, revisions: [],
+}));
+const DEMO_SHARES = [
+  { id: "demo-a", name: "Pessoa A", basisPoints: 6000 },
+  { id: "demo-b", name: "Pessoa B", basisPoints: 4000 },
+];
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const decimal = new Intl.NumberFormat("pt-BR", {
   useGrouping: false,
@@ -15,8 +35,9 @@ const decimal = new Intl.NumberFormat("pt-BR", {
 const screens = {
   login: document.querySelector("#login-screen"),
   fields: document.querySelector("#fields-screen"),
-  expenses: document.querySelector("#expenses-screen"),
+  activity: document.querySelector("#activity-screen"),
 };
+const viewButtons = [...document.querySelectorAll("[data-view]")];
 const fieldList = document.querySelector("#fields");
 const fieldFeedback = document.querySelector("#field-feedback");
 const fieldTitle = document.querySelector("#field-title");
@@ -25,24 +46,36 @@ const fieldForm = document.querySelector("#field-form");
 const fieldName = fieldForm.elements.fieldName;
 const addFieldButton = document.querySelector("#add-field");
 
-const form = document.querySelector("#expense-form");
-const dialog = document.querySelector("#expense-dialog");
-const addButton = document.querySelector("#add-expense");
+const form = document.querySelector("#movement-form");
+const dialog = document.querySelector("#movement-dialog");
+const addButton = document.querySelector("#add-movement");
 const saveButton = document.querySelector("#save");
-const list = document.querySelector("#expenses");
+const list = document.querySelector("#movements");
 const feedback = document.querySelector("#feedback");
 const warning = document.querySelector("#storage-warning");
 const description = form.elements.description;
 const amount = form.elements.amount;
 const date = form.elements.date;
+const movementType = form.elements.type;
+const category = form.elements.category;
+const periodForm = document.querySelector("#period-form");
+const periodError = document.querySelector("#period-error");
+const shareForm = document.querySelector("#share-form");
+const people = document.querySelector("#share-people");
+const shareError = document.querySelector("#share-error");
+const shareResult = document.querySelector("#share-result");
+const shareValues = document.querySelector("#share-values");
 
 let storageAvailable = true;
-let fields = loadRecords(FIELDS_KEY, [EXAMPLE_FIELD], isValidField);
+let fields = loadFields();
 let activeField = null;
-let expenses = [];
-const expenseCache = new Map();
-let editingId = null;
+let movements = [];
+const movementCache = new Map();
+const shareCache = new Map();
+let editingMovement = null;
 let focusAfterClose = addButton;
+let period = { start: "", end: "" };
+let confirmedShares = null;
 
 function today() {
   const now = new Date();
@@ -72,15 +105,43 @@ function parseAmount(value) {
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
-function totalCents(records) {
-  return records.reduce((sum, item) => sum + item.amountCents, 0);
+function validAmountAndDate(item) {
+  return item && typeof item.description === "string" && item.description.trim().length > 0
+    && item.description.length <= 100 && Number.isSafeInteger(item.amountCents)
+    && item.amountCents > 0 && item.amountCents <= MAX_TOTAL_CENTS
+    && typeof item.date === "string" && isValidDate(item.date);
+}
+
+function validId(item) {
+  return item && typeof item.id === "string" && item.id.length > 0;
 }
 
 function isValidExpense(item) {
-  return item && typeof item.id === "string" && item.id.length > 0
-    && typeof item.description === "string" && item.description.trim().length > 0
-    && item.description.length <= 100 && Number.isSafeInteger(item.amountCents)
-    && item.amountCents > 0 && typeof item.date === "string" && isValidDate(item.date);
+  return validId(item) && validAmountAndDate(item);
+}
+
+function isMovementDetail(item) {
+  return validAmountAndDate(item) && Object.hasOwn(MOVEMENT_TYPES, item.type)
+    && typeof item.category === "string" && item.category.trim().length > 0 && item.category.length <= 50;
+}
+
+function isValidMovement(item) {
+  return validId(item) && isMovementDetail(item) && typeof item.origin === "string"
+    && Array.isArray(item.revisions) && item.revisions.every(revision => isMovementDetail(revision)
+      && typeof revision.changedAt === "string" && Number.isFinite(Date.parse(revision.changedAt)));
+}
+
+function isValidShare(item) {
+  return validId(item) && typeof item.name === "string" && item.name.trim().length > 0 && item.name.length <= 40
+    && Number.isInteger(item.basisPoints) && item.basisPoints >= 0 && item.basisPoints <= FULL_SHARE;
+}
+
+function shareTotal(shares) {
+  return shares.reduce((sum, share) => sum + share.basisPoints, 0);
+}
+
+function uniqueNames(shares) {
+  return new Set(shares.map(share => share.name.trim().toLocaleLowerCase("pt-BR"))).size === shares.length;
 }
 
 function isValidField(item) {
@@ -109,17 +170,41 @@ function loadRecords(key, fallback, isValid, validList = () => true) {
   return fallback;
 }
 
-function expensesKey(field) {
-  // Mantém os lançamentos do primeiro protótipo na roça de exemplo.
-  return field.id === EXAMPLE_FIELD.id ? EXPENSES_KEY : EXPENSES_KEY + "." + field.id;
+function keyFor(base, field) {
+  return base + "." + field.id;
 }
 
-function loadExpenses(field) {
-  const sample = field.id === EXAMPLE_FIELD.id
-    ? [{ id: "exemplo-transporte", description: "Transporte", amountCents: 2000, date: today() }]
-    : [];
-  return loadRecords(expensesKey(field), sample, isValidExpense,
-    records => totalCents(records) <= MAX_TOTAL_CENTS);
+function validRegisterTotal(records) {
+  return records.reduce((sum, item) => sum + item.amountCents, 0) <= MAX_TOTAL_CENTS;
+}
+
+function loadFields() {
+  const saved = loadRecords(FIELDS_KEY, [], isValidField);
+  const fields = saved.filter(field => field.id !== EXAMPLE_FIELD.id && field.id !== LEGACY_EXAMPLE_FIELD.id);
+  const hasPreviousField = saved.some(field => field.id === LEGACY_EXAMPLE_FIELD.id);
+  if (hasPreviousField || loadRecords(EXPENSES_KEY, null, isValidExpense, validRegisterTotal) !== null) {
+    fields.unshift(LEGACY_EXAMPLE_FIELD);
+  }
+  return [EXAMPLE_FIELD, ...fields];
+}
+
+function loadMovements(field) {
+  const saved = loadRecords(keyFor(MOVEMENTS_KEY, field), null, isValidMovement, validRegisterTotal);
+  if (saved) return saved;
+
+  // A primeira versão usava uma chave sem o ID para a roça de exemplo.
+  const legacyKey = field.id === LEGACY_EXAMPLE_FIELD.id ? EXPENSES_KEY : keyFor(EXPENSES_KEY, field);
+  const legacy = loadRecords(legacyKey, null, isValidExpense, validRegisterTotal);
+  if (legacy) {
+    return legacy.map(item => ({ ...item, type: "despesa", category: "Sem categoria", origin: LEGACY_ORIGIN, revisions: [] }));
+  }
+  return field.id === EXAMPLE_FIELD.id ? DEMO_MOVEMENTS : [];
+}
+
+function loadShareRule(field) {
+  const example = field.id === EXAMPLE_FIELD.id ? DEMO_SHARES : null;
+  return loadRecords(keyFor(SHARE_RULE_KEY, field), example, isValidShare,
+    shares => shares.length >= 2 && uniqueNames(shares) && shareTotal(shares) === FULL_SHARE);
 }
 
 function persist(key, records) {
@@ -139,32 +224,92 @@ function element(tag, className, text) {
   return node;
 }
 
-function expenseRow(item) {
+function formatDate(value) {
+  return value.split("-").reverse().join("/");
+}
+
+function movementRow(item) {
   const row = element("li", "expense");
-  const details = document.createElement("div");
-  const formattedDate = item.date.split("-").reverse().join("/");
-  const time = element("time", "expense-date", formattedDate);
+  const details = element("div", "movement-details");
+  const time = element("time", "expense-date", formatDate(item.date));
   time.dateTime = item.date;
-  details.append(element("p", "expense-description", item.description), time);
+  details.append(
+    element("p", "expense-description", item.description),
+    element("p", "movement-meta", MOVEMENT_TYPES[item.type] + " · " + item.category),
+    time,
+    element("p", "movement-meta", item.origin),
+  );
 
   const actions = element("div", "expense-actions");
   const edit = element("button", "button button-edit", "Editar");
   edit.type = "button";
-  edit.dataset.expenseId = item.id;
-  edit.setAttribute("aria-label", "Editar despesa: " + item.description);
+  edit.dataset.movementId = item.id;
+  edit.setAttribute("aria-label", "Editar lançamento: " + item.description);
   edit.addEventListener("click", () => openForm(item, edit));
-  actions.append(element("span", "expense-amount", brl.format(item.amountCents / 100)), edit);
+  actions.append(element("span", "expense-amount amount-" + item.type, brl.format(item.amountCents / 100)), edit);
   row.append(details, actions);
+
+  if (item.revisions.length > 0) {
+    const history = element("details", "movement-history");
+    history.append(element("summary", "history-toggle", "Histórico de correções (" + item.revisions.length + ")"));
+    const versions = element("ol", "history-list");
+    for (const previous of [...item.revisions].reverse()) {
+      const changed = new Date(previous.changedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+      const record = `${changed} — antes: ${previous.description}, ${MOVEMENT_TYPES[previous.type].toLowerCase()}, `
+        + `${previous.category}, ${formatDate(previous.date)}, ${brl.format(previous.amountCents / 100)}`;
+      versions.append(element("li", "history-entry", record));
+    }
+    history.append(versions);
+    row.append(history);
+  }
   return row;
 }
 
-function renderExpenses() {
-  document.querySelector("#total").textContent = brl.format(totalCents(expenses) / 100);
-  document.querySelector("#count").textContent = expenses.length
-    + (expenses.length === 1 ? " despesa registrada" : " despesas registradas");
-  document.querySelector("#empty").hidden = expenses.length > 0;
-  const ordered = expenses.slice().reverse().sort((a, b) => b.date.localeCompare(a.date));
-  list.replaceChildren(...ordered.map(expenseRow));
+function inPeriod(item) {
+  return (!period.start || item.date >= period.start) && (!period.end || item.date <= period.end);
+}
+
+function summarize(records) {
+  let income = 0;
+  let expense = 0;
+  for (const item of records) {
+    if (item.type === "receita") income += item.amountCents;
+    else expense += item.amountCents;
+  }
+  return { income, expense, result: income - expense };
+}
+
+function periodText() {
+  if (period.start && period.end) return `De ${formatDate(period.start)} até ${formatDate(period.end)}`;
+  if (period.start) return `A partir de ${formatDate(period.start)}`;
+  if (period.end) return `Até ${formatDate(period.end)}`;
+  return "Todas as datas";
+}
+
+function renderActivity() {
+  const filtered = movements.filter(inPeriod);
+  const { income, expense, result } = summarize(filtered);
+  const largest = Math.max(income, expense, 1);
+  const origins = [...new Set(filtered.map(item => item.origin))];
+  document.querySelector("#period-note").textContent = periodText();
+  document.querySelector("#total").textContent = brl.format(result / 100);
+  document.querySelector("#income-total").textContent = brl.format(income / 100);
+  document.querySelector("#expense-total").textContent = brl.format(expense / 100);
+  document.querySelector("#income-bar").style.width = (income / largest * 100) + "%";
+  document.querySelector("#expense-bar").style.width = (expense / largest * 100) + "%";
+  document.querySelector("#summary-source").textContent = origins.length ? "Origem dos dados: " + origins.join(" e ") + "." : "Nenhum lançamento nesse período.";
+  document.querySelector("#empty").hidden = filtered.length > 0;
+  const ordered = filtered.reverse().sort((a, b) => b.date.localeCompare(a.date));
+  list.replaceChildren(...ordered.map(movementRow));
+  renderShareResult(result);
+}
+
+function showView(view) {
+  for (const button of viewButtons) {
+    const selected = button.dataset.view === view;
+    button.setAttribute("aria-pressed", String(selected));
+    document.getElementById(button.getAttribute("aria-controls")).hidden = !selected;
+  }
 }
 
 function fieldError(input, message = "") {
@@ -176,14 +321,17 @@ function fieldError(input, message = "") {
 }
 
 function openForm(item, trigger) {
-  editingId = item?.id ?? null;
+  editingMovement = item;
   focusAfterClose = trigger;
   feedback.textContent = "";
   form.reset();
-  for (const input of [description, amount, date]) fieldError(input);
+  for (const input of [category, description, amount, date]) fieldError(input);
 
-  document.querySelector("#dialog-title").textContent = item ? "Editar despesa" : "Adicionar despesa";
-  saveButton.textContent = item ? "Salvar alteração" : "Salvar despesa";
+  document.querySelector("#dialog-title").textContent = item ? "Editar lançamento" : "Registrar lançamento";
+  document.querySelector("#movement-field").textContent = activeField.name;
+  saveButton.textContent = item ? "Salvar correção" : "Salvar lançamento";
+  movementType.value = item?.type ?? "despesa";
+  category.value = item?.category ?? "";
   description.value = item?.description ?? "";
   amount.value = item ? decimal.format(item.amountCents / 100) : "";
   date.value = item?.date ?? today();
@@ -196,17 +344,71 @@ dialog.addEventListener("close", () => {
   (focusAfterClose.isConnected ? focusAfterClose : addButton).focus();
 });
 
-for (const input of [description, amount, date]) {
+for (const input of [category, description, amount, date]) {
   input.addEventListener("input", () => fieldError(input));
 }
 
-form.addEventListener("submit", event => {
-  event.preventDefault();
+function movementDetails(item) {
+  return { type: item.type, category: item.category, description: item.description, amountCents: item.amountCents, date: item.date };
+}
 
-  const name = description.value.trim();
+function sameDetails(before, after) {
+  return Object.entries(movementDetails(before)).every(([key, value]) => value === after[key]);
+}
+
+function saveMovement(field, detail, previous) {
+  if (!dialog.open || activeField?.id !== field.id) return;
+  const current = storageAvailable ? loadMovements(field) : movements;
+  const matching = previous && current.find(item => item.id === previous.id);
+  if (previous && (!matching || matching.revisions.length !== previous.revisions.length || !sameDetails(matching, previous))) {
+    movements = current;
+    movementCache.set(field.id, current);
+    renderActivity();
+    dialog.close();
+    feedback.textContent = "Esse lançamento mudou em outra aba. Abra a versão atual para corrigir.";
+    return;
+  }
+  if (matching && sameDetails(matching, detail)) {
+    dialog.close();
+    feedback.textContent = "Os valores continuam iguais.";
+    return;
+  }
+
+  const record = {
+    ...detail,
+    id: matching?.id ?? makeId(),
+    origin: matching?.origin ?? TEST_ORIGIN,
+    revisions: matching ? [...matching.revisions, { ...movementDetails(matching), changedAt: new Date().toISOString() }] : [],
+  };
+  const next = matching ? current.map(item => item.id === matching.id ? record : item) : [...current, record];
+  if (!validRegisterTotal(next)) {
+    fieldError(amount, "Esse valor faz os lançamentos da roça passarem do limite de cálculo.");
+    amount.focus();
+    return;
+  }
+  persist(keyFor(MOVEMENTS_KEY, field), next);
+  movements = next;
+  movementCache.set(field.id, next);
+  showView("movements");
+  renderActivity();
+  focusAfterClose = matching
+    ? [...list.querySelectorAll(".button-edit")].find(button => button.dataset.movementId === record.id) ?? addButton
+    : addButton;
+  dialog.close();
+  const action = matching ? "Correção salva no histórico" : "Lançamento registrado";
+  const periodNotice = inPeriod(record) ? "" : " A data está fora do período filtrado.";
+  feedback.textContent = (storageAvailable ? action + "." : action + " nesta sessão.") + periodNotice;
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (saveButton.disabled) return;
+  const enteredDescription = description.value.trim();
+  const enteredCategory = category.value.trim();
   const cents = parseAmount(amount.value);
   const validDate = isValidDate(date.value);
-  fieldError(description, name ? "" : "Informe o que você comprou ou pagou.");
+  fieldError(category, enteredCategory ? "" : "Informe uma categoria, como Venda ou Insumos.");
+  fieldError(description, enteredDescription ? "" : "Descreva a receita ou despesa.");
   fieldError(amount, cents === null ? "Informe um valor maior que zero, como 20,50." : "");
   fieldError(date, validDate ? "" : "Informe uma data válida.");
 
@@ -216,41 +418,205 @@ form.addEventListener("submit", event => {
     return;
   }
 
-  if (editingId && !expenses.some(item => item.id === editingId)) {
-    focusAfterClose = addButton;
-    dialog.close();
-    feedback.textContent = "Essa despesa não está mais na lista. Confira os registros atuais.";
+  const field = activeField;
+  const previous = editingMovement;
+  const detail = { type: movementType.value, category: enteredCategory, description: enteredDescription, amountCents: cents, date: date.value };
+  const save = () => saveMovement(field, detail, previous);
+  saveButton.disabled = true;
+  try {
+    // Em origens compatíveis, duas abas não gravam a mesma roça ao mesmo tempo.
+    if (location.protocol !== "file:" && navigator.locks && storageAvailable) {
+      await navigator.locks.request(keyFor(MOVEMENTS_KEY, field), save);
+    } else {
+      save();
+    }
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+
+for (const button of viewButtons) {
+  button.addEventListener("click", () => showView(button.dataset.view));
+}
+
+function setPeriodMessage(message = "") {
+  periodError.textContent = message;
+  periodError.hidden = !message;
+}
+
+function clearPeriod() {
+  periodForm.reset();
+  period = { start: "", end: "" };
+  setPeriodMessage();
+}
+
+periodForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const { start, end } = periodForm.elements;
+  const invalid = [start, end].find(input => input.validity.badInput || (input.value && !isValidDate(input.value)));
+  if (invalid || (start.value && end.value && start.value > end.value)) {
+    setPeriodMessage(invalid ? "Informe datas válidas para filtrar." : "A data final precisa ser igual ou posterior à data inicial.");
+    (invalid ?? end).focus();
     return;
   }
+  setPeriodMessage();
+  period = { start: start.value, end: end.value };
+  feedback.textContent = "";
+  renderActivity();
+});
 
-  const record = {
-    id: editingId ?? makeId(),
-    description: name,
-    amountCents: cents,
-    date: date.value,
-  };
-  const next = editingId
-    ? expenses.map(item => item.id === editingId ? record : item)
-    : [...expenses, record];
+document.querySelector("#clear-period").addEventListener("click", () => {
+  clearPeriod();
+  feedback.textContent = "";
+  renderActivity();
+});
 
-  if (totalCents(next) > MAX_TOTAL_CENTS) {
-    fieldError(amount, "Esse valor faz o total passar do limite de cálculo. Confira o valor.");
-    amount.focus();
+function shareMessage(message = "") {
+  shareError.textContent = message;
+  shareError.hidden = !message;
+}
+
+function percentToBasisPoints(value) {
+  const text = value.trim().replace(",", ".");
+  if (!/^(?:\d{1,3}(?:\.\d{1,2})?|\.\d{1,2})$/.test(text)) return null;
+  const [whole, fraction = ""] = text.split(".");
+  const points = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return points <= FULL_SHARE ? points : null;
+}
+
+function formatPercentage(points) {
+  return (points / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+}
+
+function participantField(id, labelText, value, className, maxLength) {
+  const field = element("div", "field");
+  const label = element("label", "", labelText);
+  label.htmlFor = id;
+  const input = element("input", className);
+  input.id = id;
+  input.value = value;
+  input.maxLength = maxLength;
+  input.required = true;
+  field.append(label, input);
+  return field;
+}
+
+function addPerson(share = { id: makeId(), name: "", basisPoints: null }) {
+  const row = element("div", "participant-row");
+  row.dataset.personId = share.id;
+  const name = participantField("person-" + share.id, "Participante", share.name, "participant-name", 40);
+  const percentage = share.basisPoints === null ? "" : formatPercentage(share.basisPoints);
+  const percent = participantField("percent-" + share.id, "Percentual (%)", percentage, "participant-percent", 6);
+  percent.querySelector("input").inputMode = "decimal";
+  const remove = element("button", "button button-clear remove-person", "Remover");
+  remove.type = "button";
+  remove.addEventListener("click", () => {
+    row.remove();
+    refreshPeople();
+    invalidateShare();
+    document.querySelector("#add-person").focus();
+  });
+  row.append(name, percent, remove);
+  people.append(row);
+  return name.querySelector("input");
+}
+
+function refreshPeople() {
+  const rows = [...people.children];
+  rows.forEach((row, index) => {
+    const name = row.querySelector("label");
+    name.textContent = "Participante " + (index + 1);
+    const remove = row.querySelector("button");
+    remove.hidden = rows.length <= 2;
+    remove.setAttribute("aria-label", "Remover participante " + (index + 1));
+  });
+}
+
+function resetShareForm(rule) {
+  confirmedShares = null;
+  people.replaceChildren();
+  if (rule) {
+    for (const share of rule) addPerson(share);
+  } else {
+    addPerson();
+    addPerson();
+  }
+  refreshPeople();
+  shareMessage();
+}
+
+function invalidateShare() {
+  confirmedShares = null;
+  shareResult.hidden = true;
+  shareMessage();
+  for (const input of people.querySelectorAll('[aria-invalid="true"]')) input.removeAttribute("aria-invalid");
+}
+
+function divideResult(total, shares) {
+  const portions = shares.map(share => {
+    const product = total * share.basisPoints;
+    return { ...share, cents: Math.floor(product / FULL_SHARE), remainder: product % FULL_SHARE };
+  });
+  const centsLeft = total - portions.reduce((sum, share) => sum + share.cents, 0);
+  // Os centavos restantes vão para as maiores frações, mantendo o total exato.
+  const byRemainder = [...portions].sort((a, b) => b.remainder - a.remainder);
+  for (const share of byRemainder.slice(0, centsLeft)) share.cents += 1;
+  return portions;
+}
+
+function renderShareResult(total) {
+  document.querySelector("#share-base").textContent = total > 0
+    ? "Valor a repartir: " + brl.format(total / 100) + " do resultado simples do período."
+    : "O período precisa ter resultado positivo para simular a divisão.";
+  shareResult.hidden = !(confirmedShares && total > 0);
+  if (shareResult.hidden) return;
+  shareValues.replaceChildren(...divideResult(total, confirmedShares).map(share => {
+    const row = element("div", "share-value");
+    row.append(element("dt", "", `${share.name} (${formatPercentage(share.basisPoints)}%)`),
+      element("dd", "", brl.format(share.cents / 100)));
+    return row;
+  }));
+}
+
+document.querySelector("#add-person").addEventListener("click", () => {
+  const input = addPerson();
+  refreshPeople();
+  invalidateShare();
+  input.focus();
+});
+people.addEventListener("input", invalidateShare);
+
+shareForm.addEventListener("submit", event => {
+  event.preventDefault();
+  invalidateShare();
+  const shares = [];
+  for (const row of people.children) {
+    const name = row.querySelector(".participant-name");
+    const percent = row.querySelector(".participant-percent");
+    const basisPoints = percentToBasisPoints(percent.value);
+    if (!name.value.trim() || basisPoints === null) {
+      const input = !name.value.trim() ? name : percent;
+      shareMessage(input === name ? "Informe o nome fictício de cada participante." : "Informe um percentual de 0% a 100%, com até duas casas decimais.");
+      input.setAttribute("aria-invalid", "true");
+      input.focus();
+      return;
+    }
+    shares.push({ id: row.dataset.personId, name: name.value.trim(), basisPoints });
+  }
+  const total = shareTotal(shares);
+  if (!uniqueNames(shares) || total !== FULL_SHARE) {
+    shareMessage(total !== FULL_SHARE ? `Os percentuais somam ${formatPercentage(total)}%. Ajuste para chegar a 100%.` : "Use nomes fictícios diferentes para cada participante.");
     return;
   }
-
-  persist(expensesKey(activeField), next);
-  expenses = next;
-  expenseCache.set(activeField.id, next);
-  renderExpenses();
-
-  if (editingId) {
-    focusAfterClose = Array.from(list.querySelectorAll(".button-edit"))
-      .find(button => button.dataset.expenseId === editingId) ?? addButton;
+  const { result } = summarize(movements.filter(inPeriod));
+  if (result <= 0) {
+    shareMessage("Escolha um período com resultado positivo para simular a partilha.");
+    return;
   }
-  dialog.close();
-  const action = editingId ? "Despesa atualizada" : "Despesa adicionada";
-  feedback.textContent = storageAvailable ? action + "." : action + " nesta sessão.";
+  confirmedShares = shares;
+  shareCache.set(activeField.id, shares);
+  persist(keyFor(SHARE_RULE_KEY, activeField), shares);
+  renderShareResult(result);
 });
 
 function makeId() {
@@ -300,13 +666,16 @@ function renderFields() {
 
 function openField(field, moveFocus = true) {
   activeField = field;
-  expenses = expenseCache.get(field.id) ?? loadExpenses(field);
-  expenseCache.set(field.id, expenses);
+  movements = movementCache.get(field.id) ?? loadMovements(field);
+  movementCache.set(field.id, movements);
   fieldTitle.textContent = field.name;
   feedback.textContent = "";
+  clearPeriod();
+  resetShareForm(shareCache.get(field.id) ?? loadShareRule(field));
   changeSession(field.id);
-  renderExpenses();
-  showScreen("expenses", moveFocus);
+  showView("summary");
+  renderActivity();
+  showScreen("activity", moveFocus);
 }
 
 function showFields(moveFocus = true) {
@@ -356,17 +725,19 @@ fieldForm.addEventListener("submit", event => {
 window.addEventListener("storage", event => {
   if (!storageAvailable) return;
   if (event.key === FIELDS_KEY) {
-    fields = loadRecords(FIELDS_KEY, [EXAMPLE_FIELD], isValidField);
+    fields = loadFields();
     renderFields();
   }
-  if (!event.key?.startsWith(EXPENSES_KEY)) return;
-  const changedField = fields.find(field => expensesKey(field) === event.key);
-  if (changedField) expenseCache.delete(changedField.id);
-  if (activeField && event.key === expensesKey(activeField)) {
-    expenses = loadExpenses(activeField);
-    expenseCache.set(activeField.id, expenses);
-    renderExpenses();
-    feedback.textContent = "Despesas atualizadas a partir de outra aba.";
+  const shareField = fields.find(field => keyFor(SHARE_RULE_KEY, field) === event.key);
+  if (shareField) shareCache.delete(shareField.id);
+  const changedField = fields.find(field => keyFor(MOVEMENTS_KEY, field) === event.key);
+  if (!changedField) return;
+  movementCache.delete(changedField.id);
+  if (activeField?.id === changedField.id) {
+    movements = loadMovements(activeField);
+    movementCache.set(activeField.id, movements);
+    renderActivity();
+    feedback.textContent = "Lançamentos atualizados a partir de outra aba.";
   }
 });
 
