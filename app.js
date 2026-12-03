@@ -15,7 +15,7 @@ const LEGACY_ORIGIN = "Registro da versão anterior";
 const MOVEMENT_TYPES = { despesa: "Despesa", receita: "Receita" };
 const DEFAULT_CATEGORIES = {
   receita: ["Venda"],
-  despesa: ["Insumos", "Sementes", "Fertilizantes", "Mão de obra", "Maquinário", "Transporte", "Irrigação", "Energia elétrica"],
+  despesa: ["Insumos", "Sementes", "Fertilizantes", "Mão de obra", "Maquinário", "Transporte", "Irrigação", "Energia elétrica", "Água"],
 };
 const OTHER_CATEGORY = "nova-categoria";
 const customCategories = new Map();
