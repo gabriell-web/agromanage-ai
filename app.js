@@ -66,6 +66,7 @@ const category = form.elements.category;
 const newCategory = form.elements.newCategory;
 const periodForm = document.querySelector("#period-form");
 const periodError = document.querySelector("#period-error");
+const customPeriod = document.querySelector("#custom-period");
 const shareForm = document.querySelector("#share-form");
 const people = document.querySelector("#share-people");
 const shareError = document.querySelector("#share-error");
@@ -83,8 +84,7 @@ let focusAfterClose = addButton;
 let period = { start: "", end: "" };
 let confirmedShares = null;
 
-function today() {
-  const now = new Date();
+function today(now = new Date()) {
   return [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, "0"),
@@ -312,7 +312,7 @@ function periodText() {
   if (period.start && period.end) return `De ${formatDate(period.start)} até ${formatDate(period.end)}`;
   if (period.start) return `A partir de ${formatDate(period.start)}`;
   if (period.end) return `Até ${formatDate(period.end)}`;
-  return "Todas as datas";
+  return "Todos os lançamentos";
 }
 
 function renderActivity() {
@@ -549,14 +549,48 @@ function setPeriodMessage(message = "") {
   periodError.hidden = !message;
 }
 
+function quickPeriod(choice, now = new Date()) {
+  if (choice === "today") return { start: today(now), end: today(now) };
+  if (choice === "week") {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    return { start: today(start), end: today(end) };
+  }
+  if (choice === "month") {
+    return {
+      start: today(new Date(now.getFullYear(), now.getMonth(), 1)),
+      end: today(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+    };
+  }
+  return { start: "", end: "" };
+}
+
 function clearPeriod() {
   periodForm.reset();
-  period = { start: "", end: "" };
+  customPeriod.hidden = true;
+  period = quickPeriod("all");
   setPeriodMessage();
 }
 
+periodForm.elements.choice.addEventListener("change", () => {
+  const choice = periodForm.elements.choice.value;
+  const isCustom = choice === "custom";
+  customPeriod.hidden = !isCustom;
+  setPeriodMessage();
+  if (isCustom) {
+    periodForm.elements.start.value = period.start;
+    periodForm.elements.end.value = period.end;
+    periodForm.elements.start.focus();
+    return;
+  }
+  period = quickPeriod(choice);
+  feedback.textContent = "";
+  renderActivity();
+});
+
 periodForm.addEventListener("submit", event => {
   event.preventDefault();
+  if (periodForm.elements.choice.value !== "custom") return;
   const { start, end } = periodForm.elements;
   const invalid = [start, end].find(input => input.validity.badInput || (input.value && !isValidDate(input.value)));
   if (invalid || (start.value && end.value && start.value > end.value)) {
@@ -566,12 +600,6 @@ periodForm.addEventListener("submit", event => {
   }
   setPeriodMessage();
   period = { start: start.value, end: end.value };
-  feedback.textContent = "";
-  renderActivity();
-});
-
-document.querySelector("#clear-period").addEventListener("click", () => {
-  clearPeriod();
   feedback.textContent = "";
   renderActivity();
 });
