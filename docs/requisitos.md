@@ -41,7 +41,8 @@ A demonstração usa uma atividade fictícia, **Plantio de milho**, e mostra o r
 | Requisito | Critério para a demonstração |
 | --- | --- |
 | Entrar na demonstração | Acessar a conta de teste e visualizar as roças |
-| Cadastrar roça | Salvar um nome obrigatório, com cultura e município opcionais |
+| Cadastrar roça | Salvar nome, cultura e município obrigatórios, com descrição opcional |
+| Excluir roça cadastrada | Confirmar exclusão e remover a roça e seus registros locais |
 | Abrir roça | Mostrar apenas as despesas vinculadas à roça selecionada |
 | Registrar despesa | Salvar descrição, valor positivo e data na atividade |
 | Consultar despesas | Encontrar o lançamento na lista da atividade |
