@@ -15,7 +15,7 @@ const LEGACY_ORIGIN = "Registro da versão anterior";
 const MOVEMENT_TYPES = { despesa: "Despesa", receita: "Receita" };
 const DEFAULT_CATEGORIES = {
   receita: ["Venda"],
-  despesa: ["Insumos", "Sementes", "Fertilizantes", "Mão de obra", "Maquinário", "Transporte", "Irrigação"],
+  despesa: ["Insumos", "Sementes", "Fertilizantes", "Mão de obra", "Maquinário", "Transporte", "Irrigação", "Energia elétrica"],
 };
 const OTHER_CATEGORY = "nova-categoria";
 const customCategories = new Map();
@@ -33,7 +33,6 @@ const DEMO_SHARES = [
 ];
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const decimal = new Intl.NumberFormat("pt-BR", {
-  useGrouping: false,
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -102,14 +101,35 @@ function isValidDate(value) {
 // Representar dinheiro em centavos evita erros de soma com casas decimais.
 function parseAmount(value) {
   const input = value.trim().replace(/^R\$\s*/i, "");
-  const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(input);
-  const plain = /^(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(input);
+  const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d{0,2})?$/.test(input);
+  const plain = /^(?:\d+(?:,\d{0,2}|\.\d{1,2})?|[.,]\d{1,2})$/.test(input);
   if (!grouped && !plain) return null;
 
   const normalized = grouped ? input.replaceAll(".", "") : input;
   const [whole, fraction = ""] = normalized.replace(",", ".").split(".");
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+function formatAmountEntry(value, caret, typedDecimalPoint) {
+  // Alguns teclados de celular oferecem um ponto como separador decimal.
+  if (typedDecimalPoint && !value.includes(",")) {
+    value = value.slice(0, caret - 1) + "," + value.slice(caret);
+  }
+  if (!/^[\d.]*(?:,\d*)?$/.test(value)) return { value, caret };
+
+  const ungrouped = value.replaceAll(".", "");
+  const [whole, fraction] = ungrouped.split(",");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const formatted = fraction === undefined ? grouped : (grouped || "0") + "," + fraction;
+  let remaining = value.slice(0, caret).replaceAll(".", "").length;
+  if (!whole && fraction !== undefined) remaining += 1;
+  let position = 0;
+  while (remaining > 0 && position < formatted.length) {
+    if (formatted[position] !== ".") remaining -= 1;
+    position += 1;
+  }
+  return { value: formatted, caret: position };
 }
 
 function validAmountAndDate(item) {
@@ -155,7 +175,8 @@ function isValidField(item) {
   return item && typeof item.id === "string" && item.id.length > 0
     && typeof item.name === "string" && item.name.trim().length > 0 && item.name.length <= 80
     && typeof item.crop === "string" && item.crop.length <= 80
-    && typeof item.city === "string" && item.city.length <= 80;
+    && typeof item.city === "string" && item.city.length <= 80
+    && (item.description === undefined || (typeof item.description === "string" && item.description.length <= 100));
 }
 
 function loadRecords(key, fallback, isValid, validList = () => true) {
@@ -402,6 +423,25 @@ dialog.addEventListener("close", () => {
 for (const input of [newCategory, amount, date]) {
   input.addEventListener("input", () => fieldError(input));
 }
+
+amount.addEventListener("input", event => {
+  if (event.isComposing) return;
+  if (event.inputType === "insertFromPaste" || event.data?.length > 1) {
+    const cents = parseAmount(amount.value);
+    if (cents !== null) amount.value = decimal.format(cents / 100);
+    return;
+  }
+  const formatted = formatAmountEntry(amount.value, amount.selectionStart, event.data === ".");
+  if (formatted.value !== amount.value) {
+    amount.value = formatted.value;
+    amount.setSelectionRange(formatted.caret, formatted.caret);
+  }
+});
+
+amount.addEventListener("blur", () => {
+  const cents = parseAmount(amount.value);
+  if (cents !== null) amount.value = decimal.format(cents / 100);
+});
 
 function movementDetails(item) {
   return { type: item.type, category: item.category, description: item.description, amountCents: item.amountCents, date: item.date };
@@ -718,15 +758,56 @@ function renderFields() {
     details.append(element("p", "expense-description", field.name));
     const context = [field.crop, field.city].filter(Boolean).join(" · ");
     if (context) details.append(element("p", "expense-date", context));
+    if (field.description) details.append(element("p", "expense-date", field.description));
 
     const open = element("button", "button button-edit", "Abrir");
     open.type = "button";
     open.setAttribute("aria-label", "Abrir roça: " + field.name);
     open.addEventListener("click", () => openField(field));
-    row.append(details, open);
+    const actions = element("div", "field-actions");
+    actions.append(open);
+    // As roças de demonstração são fornecidas pelo sistema.
+    if (field.id !== EXAMPLE_FIELD.id && field.id !== LEGACY_EXAMPLE_FIELD.id) {
+      const remove = element("button", "button button-edit button-delete", "Excluir");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Excluir roça: " + field.name);
+      remove.addEventListener("click", () => deleteField(field));
+      actions.append(remove);
+    }
+    row.append(details, actions);
     return row;
   });
   fieldList.replaceChildren(...rows);
+}
+
+function deleteField(field) {
+  if (!window.confirm('Excluir a roça "' + field.name + '"? Todos os lançamentos e a partilha dessa roça serão apagados. Esta ação não pode ser desfeita.')) return;
+
+  const remaining = fields.filter(item => item.id !== field.id);
+  const savedLocally = storageAvailable;
+  if (savedLocally) {
+    persist(FIELDS_KEY, remaining);
+    if (!storageAvailable) {
+      fieldFeedback.textContent = "Não foi possível excluir a roça. Tente novamente.";
+      return;
+    }
+    try {
+      localStorage.removeItem(keyFor(MOVEMENTS_KEY, field));
+      localStorage.removeItem(keyFor(EXPENSES_KEY, field));
+      localStorage.removeItem(keyFor(SHARE_RULE_KEY, field));
+    } catch {
+      storageAvailable = false;
+      warning.textContent = "Não foi possível limpar todos os registros locais da roça excluída.";
+    }
+  }
+  fields = remaining;
+  movementCache.delete(field.id);
+  shareCache.delete(field.id);
+  renderFields();
+  addFieldButton.focus();
+  fieldFeedback.textContent = savedLocally
+    ? (storageAvailable ? "Roça excluída." : "Roça excluída da lista. Não foi possível limpar todos os registros locais.")
+    : "Roça removida da lista nesta sessão.";
 }
 
 function openField(field, moveFocus = true) {
@@ -758,28 +839,42 @@ document.querySelector("#logout").addEventListener("click", () => {
   showScreen("login");
 });
 
+const requiredFieldInputs = [
+  [fieldName, "Informe o nome da roça."],
+  [fieldForm.elements.crop, "Informe o que você planta."],
+  [fieldForm.elements.city, "Informe o município."],
+];
+
+for (const [input] of requiredFieldInputs) {
+  input.addEventListener("input", () => fieldError(input));
+}
+
 addFieldButton.addEventListener("click", () => {
   fieldForm.reset();
-  fieldError(fieldName);
+  for (const [input] of requiredFieldInputs) fieldError(input);
   fieldDialog.showModal();
 });
 document.querySelector("#cancel-field").addEventListener("click", () => fieldDialog.close());
 fieldDialog.addEventListener("close", () => addFieldButton.focus());
-fieldName.addEventListener("input", () => fieldError(fieldName));
 fieldForm.addEventListener("submit", event => {
   event.preventDefault();
-  const name = fieldName.value.trim();
-  if (!name) {
-    fieldError(fieldName, "Informe o nome da roça.");
-    fieldName.focus();
+  let firstInvalidInput = null;
+  for (const [input, message] of requiredFieldInputs) {
+    const error = input.value.trim() ? "" : message;
+    fieldError(input, error);
+    if (error) firstInvalidInput ??= input;
+  }
+  if (firstInvalidInput) {
+    firstInvalidInput.focus();
     return;
   }
 
   fields = [...fields, {
     id: makeId(),
-    name,
+    name: fieldName.value.trim(),
     crop: fieldForm.elements.crop.value.trim(),
     city: fieldForm.elements.city.value.trim(),
+    description: fieldForm.elements.fieldDescription.value.trim(),
   }];
   persist(FIELDS_KEY, fields);
   renderFields();
@@ -791,7 +886,15 @@ window.addEventListener("storage", event => {
   if (!storageAvailable) return;
   if (event.key === FIELDS_KEY) {
     fields = loadFields();
-    renderFields();
+    if (activeField && !fields.some(field => field.id === activeField.id)) {
+      movementCache.delete(activeField.id);
+      shareCache.delete(activeField.id);
+      if (dialog.open) dialog.close();
+      showFields();
+      fieldFeedback.textContent = "Esta roça foi excluída em outra aba.";
+    } else {
+      renderFields();
+    }
   }
   const shareField = fields.find(field => keyFor(SHARE_RULE_KEY, field) === event.key);
   if (shareField) shareCache.delete(shareField.id);

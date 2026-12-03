@@ -121,20 +121,28 @@
     <form id="field-form" novalidate>
       <h2 id="field-dialog-title">Cadastrar roça</h2>
       <div class="field">
-        <label for="field-name">Nome da roça</label>
+        <label for="field-name">Nome da roça (obrigatório)</label>
         <input id="field-name" name="fieldName" maxlength="80" placeholder="Ex.: Roça do Alto"
                required autofocus aria-describedby="field-name-error">
         <p class="field-error" id="field-name-error" hidden></p>
       </div>
       <div class="field-pair">
         <div class="field">
-          <label for="crop">O que planta (opcional)</label>
-          <input id="crop" name="crop" maxlength="80" placeholder="Ex.: Feijão">
+          <label for="crop">O que planta (obrigatório)</label>
+          <input id="crop" name="crop" maxlength="80" placeholder="Ex.: Feijão"
+                 required aria-describedby="crop-error">
+          <p class="field-error" id="crop-error" hidden></p>
         </div>
         <div class="field">
-          <label for="city">Município (opcional)</label>
-          <input id="city" name="city" maxlength="80" placeholder="Ex.: Salgueiro">
+          <label for="city">Município (obrigatório)</label>
+          <input id="city" name="city" maxlength="80" placeholder="Ex.: Salgueiro"
+                 required aria-describedby="city-error">
+          <p class="field-error" id="city-error" hidden></p>
         </div>
+      </div>
+      <div class="field">
+        <label for="field-description">Descrição (opcional)</label>
+        <input id="field-description" name="fieldDescription" type="text" maxlength="100">
       </div>
       <div class="form-actions">
         <button class="button button-secondary" type="button" id="cancel-field">Cancelar</button>
@@ -175,7 +183,7 @@
         <div class="field">
           <label for="amount">Valor (R$)</label>
           <input id="amount" name="amount" type="text" inputmode="decimal" maxlength="20"
-                 placeholder="0,00" required aria-describedby="amount-error">
+                 placeholder="Ex.: 1.000,50" required aria-describedby="amount-error">
           <p class="field-error" id="amount-error" hidden></p>
         </div>
         <div class="field">

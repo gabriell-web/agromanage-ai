@@ -383,6 +383,10 @@ h1 {
 
 .field-details { min-width: 0; overflow-wrap: anywhere; }
 
+.field-actions { display: flex; flex-direction: column; gap: 0.4rem; flex-shrink: 0; }
+.button-delete { color: #a12b2b; background: #fff; border: 1px solid #dcb4b4; }
+.button-delete:hover { background: #fff0f0; }
+
 @media (max-width: 39.99rem) {
   .welcome .button, #add-field, #add-movement { width: 100%; }
 }
