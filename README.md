@@ -1,5 +1,38 @@
 # AgroManage AI
 
+<div align="center">
+<img src="assets/logo-agromanage-ai.png" width="150" alt="Logo AgroManage AI">
+
+![Status](https://img.shields.io/badge/Status-Protótipo%20em%20desenvolvimento-236547?style=flat-square) ![HTML](https://img.shields.io/badge/HTML5-E34F26?style=flat-square&logo=html5&logoColor=white) ![CSS](https://img.shields.io/badge/CSS3-1572B6?style=flat-square&logo=css3&logoColor=white) ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
+
+**Tecnologia para a gestão financeira agrícola no Semiárido**
+
+[▶ Experimentar demonstração online](https://gabriell-web.github.io/agromanage-ai/)
+
+</div>
+
+## Visão geral
+
+Projeto acadêmico de pesquisa aplicada que investiga como ferramentas digitais podem apoiar a organização de informações financeiras na agricultura familiar e em parcerias agrícolas.
+
+| Funcionalidade | Finalidade |
+| --- | --- |
+| Cadastro de roças | Organizar atividades agrícolas |
+| Receitas e despesas | Registrar e categorizar movimentações |
+| Consulta por período | Conferir entradas, saídas e resultado simples |
+| Histórico de correções | Revisar alterações nos lançamentos |
+| Simulação de partilha | Calcular percentuais e validar a soma |
+| Armazenamento local | Preservar registros no navegador |
+
+## Pesquisa e desenvolvimento
+
+O trabalho envolve diagnóstico exploratório, requisitos priorizados, prototipagem, princípios de interação humano-computador e testes com cenários fictícios.
+
+**Participação:** [Gabriel Alves](https://github.com/gabriell-web), graduando em Ciência da Computação e bolsista de pesquisa.
+
+> O demonstrador atual não integra modelos de IA, autenticação real ou banco de dados remoto. A utilidade em campo ainda está em avaliação.
+
+
 Protótipo do Lab-IA Sertão Twin, na UNIVASF em Salgueiro–PE, para registrar receitas e despesas, consultar o resultado simples e simular a partilha por roça. A demonstração usa a atividade fictícia **Plantio de milho**.
 
 ## Experimentar
