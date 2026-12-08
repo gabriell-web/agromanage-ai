@@ -15,8 +15,19 @@ describe('AppController', () => {
   });
 
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+    it('should return the AgroManage AI message', () => {
+      expect(appController.getHello()).toBe(
+        'AgroManage AI - API funcionando!',
+      );
+    });
+  });
+
+  describe('health', () => {
+    it('should return the application status', () => {
+      expect(appController.getHealth()).toEqual({
+        status: 'ok',
+        application: 'AgroManage AI',
+      });
     });
   });
 });
