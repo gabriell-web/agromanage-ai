@@ -1,0 +1,8 @@
+# Arquivos gerados pela compilação
+dist/
+*.tsbuildinfo
+
+# Cobertura de testes
+coverage/
+# NestJS Observe key pair
+.env
