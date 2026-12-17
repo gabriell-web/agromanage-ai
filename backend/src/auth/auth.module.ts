@@ -1,0 +1,34 @@
+import { Module } from '@nestjs/common';
+import { AccountSession } from './account-session.js';
+import { localOrigins } from '../local-expo.js';
+import { AuthenticationModule } from '@nestjs/authentication';
+import { PrismaModule } from '../prisma/prisma.module.js';
+import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
+
+import { ThrottlerModule } from '@nestjs/throttler';
+import { VerificationCodes } from './verification-codes.js';
+import { VerificationMail } from './verification-mail.js';
+
+@Module({
+  imports: [
+    PrismaModule,
+    AuthenticationModule.forRoot({
+      session: {
+        trustedOrigins: localOrigins,
+        cookie: {
+          secure: !localOrigins.length,
+          sameSite: 'strict',
+          path: '/auth',
+        },
+        cookieName: 'agromanage_session',
+        absoluteTtl: '7d',
+        idleTtl: '1d',
+      },
+    }),
+    ThrottlerModule.forRoot([{ ttl: 60000, limit: 10 }]),
+  ],
+  controllers: [AuthController],
+  providers: [AuthService, VerificationCodes, VerificationMail, AccountSession],
+})
+export class AuthModule {}
