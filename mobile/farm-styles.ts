@@ -1,0 +1,62 @@
+import { StyleSheet } from 'react-native';
+const regular = {
+  fontFamily: 'Inter_400Regular',
+  fontSize: 15,
+  color: '#53645c',
+  lineHeight: 22,
+};
+const strong = { fontFamily: 'Inter_600SemiBold', color: '#152d26' };
+export const s = StyleSheet.create({
+  back: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    minHeight: 44,
+    alignSelf: 'flex-start',
+  },
+  backLabel: { ...strong, color: '#096342', fontSize: 15 },
+  title: {
+    ...strong,
+    fontSize: 26,
+    letterSpacing: -0.8,
+    marginTop: 5,
+    marginBottom: 18,
+  },
+  group: { marginBottom: 14, gap: 6 },
+  label: { ...strong, fontSize: 15 },
+  input: {
+    ...regular,
+    color: '#152d26',
+    fontSize: 16,
+    minHeight: 50,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#cbd6cf',
+    borderRadius: 10,
+    outlineWidth: 0,
+  },
+  focus: { borderColor: '#096342', boxShadow: '0 0 0 3px rgba(9,99,66,.10)' },
+  row: {
+    borderTopWidth: 1,
+    borderColor: '#dde6e1',
+    paddingVertical: 14,
+    gap: 4,
+  },
+  name: { ...strong, fontSize: 18 },
+  note: regular,
+  description: { ...regular, fontSize: 14 },
+  error: { ...regular, color: '#a32e20', marginTop: 8 },
+  action: {
+    minHeight: 52,
+    borderRadius: 10,
+    backgroundColor: '#096342',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 18,
+    marginBottom: 8,
+  },
+  actionLabel: { ...strong, color: 'white', fontSize: 16 },
+});

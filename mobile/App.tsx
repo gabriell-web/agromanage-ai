@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Farms } from './Farms';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -49,6 +50,13 @@ export default function App() {
   const [name, setName] = useState('');
   const [editingName, setEditingName] = useState(false);
   const askingName = !account?.name || editingName;
+  const [showFarms, setShowFarms] = useState(false);
+  const expireSession = useCallback(() => {
+    setShowFarms(false);
+    setAccount(null);
+    setEmail('');
+    setFeedback({ message: 'Sua sessão expirou. Entre novamente.' });
+  }, []);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -273,7 +281,12 @@ export default function App() {
             <Text style={s.description}>Verificando sessão…</Text>
           ) : account ? (
             <>
-              {askingName ? (
+              {showFarms ? (
+                <Farms
+                  back={() => setShowFarms(false)}
+                  expired={expireSession}
+                />
+              ) : askingName ? (
                 <>
                   <Text
                     accessibilityRole="header"
@@ -346,6 +359,17 @@ export default function App() {
                     disabled={busy}
                     onPress={() => {
                       setFeedback(null);
+                      setShowFarms(true);
+                    }}
+                    style={s.submit}
+                  >
+                    <Text style={s.buttonLabel}>Minhas roças</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => {
+                      setFeedback(null);
                       setName(account.name ?? '');
                       setEditingName(true);
                     }}
@@ -357,9 +381,9 @@ export default function App() {
                     accessibilityRole="button"
                     disabled={busy}
                     onPress={leave}
-                    style={s.submit}
+                    style={[s.switch, { alignSelf: 'center' }]}
                   >
-                    <Text style={s.buttonLabel}>
+                    <Text style={s.link}>
                       {busy ? 'Saindo…' : 'Sair da conta'}
                     </Text>
                   </Pressable>

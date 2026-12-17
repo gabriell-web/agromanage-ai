@@ -10,8 +10,17 @@ const apiUrl =
 export type Attempt = { email: string; attemptId: string; retryAt: number };
 
 async function request(
-  route: 'register' | 'verify-email' | 'login' | 'logout' | 'me' | 'profile',
-  data?: Record<string, string>,
+  route:
+    | 'register'
+    | 'verify-email'
+    | 'login'
+    | 'logout'
+    | 'me'
+    | 'profile'
+    | 'farms'
+    | 'movements',
+  data?: Record<string, string | number>,
+  farmId?: string,
 ) {
   const unavailable = 'Não foi possível conectar ao servidor. Tente novamente.';
   if (!apiUrl || (!__DEV__ && !apiUrl.startsWith('https://')))
@@ -19,8 +28,12 @@ async function request(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 35000);
   try {
-    const result = await fetch(apiUrl + '/auth/' + route, {
-      method: route === 'me' ? 'GET' : 'POST',
+    const path =
+      route === 'movements'
+        ? 'farms/' + encodeURIComponent(farmId ?? '') + '/movements'
+        : route;
+    const result = await fetch(apiUrl + '/auth/' + path, {
+      method: data ? 'POST' : 'GET',
       headers: data ? { 'Content-Type': 'application/json' } : {},
       body: JSON.stringify(data),
       credentials:
@@ -32,7 +45,11 @@ async function request(
     });
     if (
       result.status === 401 &&
-      (route === 'me' || route === 'logout' || route === 'profile')
+      (route === 'me' ||
+        route === 'logout' ||
+        route === 'profile' ||
+        route === 'movements' ||
+        route === 'farms')
     )
       return result;
     if (route === 'login' && result.status === 401)
@@ -43,6 +60,12 @@ async function request(
       throw new Error('Aguarde um minuto antes de tentar novamente.');
     if (route === 'profile' && result.status === 400)
       throw new Error('Informe um nome ou apelido de até 60 caracteres.');
+    if (route === 'farms' && result.status === 400)
+      throw new Error('Confira o nome da roça, a cultura e o município.');
+    if (route === 'movements' && result.status === 404)
+      throw new Error('Roça indisponível. Volte à lista de roças.');
+    if (route === 'movements' && result.status === 400)
+      throw new Error('Confira o valor, a data e a categoria.');
     if (result.status === 400)
       throw new Error(
         route !== 'verify-email'
@@ -57,6 +80,8 @@ async function request(
       login: 200,
       me: 200,
       profile: 200,
+      farms: data ? 201 : 200,
+      movements: data ? 201 : 200,
       logout: 204,
     };
     if (result.status !== expected[route]) throw new Error(unavailable);
@@ -114,6 +139,64 @@ export async function saveName(name: string): Promise<Account | null> {
   )
     throw new Error('Não foi possível salvar o nome. Tente novamente.');
   return { email: data.email, name: data.name };
+}
+
+export type FarmInput = {
+  name: string;
+  crop: string;
+  municipality: string;
+  description: string;
+};
+export type Farm = Omit<FarmInput, 'description'> & {
+  id: string;
+  description: string | null;
+};
+
+export async function listFarms(): Promise<Farm[] | null> {
+  const response = await request('farms');
+  if (response.status === 401) return null;
+  const rows = await response.json();
+  if (!Array.isArray(rows))
+    throw new Error('Não foi possível carregar as roças.');
+  return rows;
+}
+
+export async function createFarm(data: FarmInput): Promise<Farm | null> {
+  const response = await request('farms', data);
+  if (response.status === 401) return null;
+  return response.json();
+}
+
+export type MovementInput = {
+  type: 'receita' | 'despesa';
+  amountCents: number;
+  category: string;
+  description: string;
+  date: string;
+};
+export type Movement = Omit<MovementInput, 'description'> & {
+  id: string;
+  description: string | null;
+};
+
+export async function listMovements(
+  farmId: string,
+): Promise<Movement[] | null> {
+  const response = await request('movements', undefined, farmId);
+  if (response.status === 401) return null;
+  const rows = await response.json();
+  if (!Array.isArray(rows))
+    throw new Error('Não foi possível carregar os lançamentos.');
+  return rows;
+}
+
+export async function addMovement(
+  farmId: string,
+  data: MovementInput,
+): Promise<Movement | null> {
+  const response = await request('movements', data, farmId);
+  if (response.status === 401) return null;
+  return response.json();
 }
 
 export async function logout() {
