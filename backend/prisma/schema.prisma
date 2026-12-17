@@ -19,4 +19,39 @@ model User {
   emailVerifiedAt DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  farms           Farm[]
+}
+
+model Farm {
+  id           String   @id @default(uuid())
+  ownerId      String
+  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  name         String   @db.VarChar(80)
+  crop         String   @db.VarChar(80)
+  municipality String   @db.VarChar(80)
+  description  String?  @db.VarChar(100)
+  createdAt    DateTime @default(now())
+
+  movements    Movement[]
+
+  @@index([ownerId, createdAt])
+}
+
+enum MovementType {
+  receita
+  despesa
+}
+
+model Movement {
+  id          String       @id @default(uuid())
+  farmId      String
+  farm        Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  type        MovementType
+  amountCents BigInt
+  date        DateTime     @db.Date
+  category    String       @db.VarChar(50)
+  description String?      @db.VarChar(100)
+  createdAt   DateTime     @default(now())
+
+  @@index([farmId, date, createdAt])
 }
