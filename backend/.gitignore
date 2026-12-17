@@ -6,3 +6,5 @@ dist/
 coverage/
 # NestJS Observe key pair
 .env
+
+/generated/prisma
