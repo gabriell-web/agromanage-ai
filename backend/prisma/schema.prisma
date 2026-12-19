@@ -53,5 +53,22 @@ model Movement {
   description String?      @db.VarChar(100)
   createdAt   DateTime     @default(now())
 
+  revisions   MovementRevision[]
+
   @@index([farmId, date, createdAt])
+}
+
+model MovementRevision {
+  movementId  String
+  movement    Movement     @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  version     Int
+  type        MovementType
+  amountCents BigInt
+  date        DateTime     @db.Date
+  category    String       @db.VarChar(50)
+  description String?      @db.VarChar(100)
+  deleted     Boolean      @default(false)
+  changedAt   DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@id([movementId, version])
 }

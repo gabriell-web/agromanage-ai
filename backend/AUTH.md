@@ -46,4 +46,22 @@ GRANT SELECT, INSERT ON TABLE public."Movement" TO agromanage_app;
 
 GET e POST /auth/farms/:farmId/movements usam a sessão da conta proprietária. A API responde 401 sem sessão e 404 se a roça estiver ausente ou pertencer a outra conta. GET lista por data decrescente. POST exige type (receita ou despesa), valor inteiro positivo em centavos (amountCents até 99999999999), data civil (date em AAAA-MM-DD) e categoria (category até 50 caracteres). A descrição (description até 100 caracteres) é opcional.
 
-O aplicativo calcula o resultado simples de todo o período em centavos. Para conferir, use o cenário fictício do milho em docs/requisitos.md. Em uma roça de teste vazia, R$ 650,00 de receitas e R$ 250,00 de despesas devem resultar em R$ 400,00. A edição e o filtro por datas ainda estão pendentes.
+O aplicativo calcula o resultado simples de todo o período em centavos. Para conferir, use o cenário fictício do milho em docs/requisitos.md. Em uma roça de teste vazia, R$ 650,00 de receitas e R$ 250,00 de despesas devem resultar em R$ 400,00. O aplicativo filtra os lançamentos por período.
+
+## Histórico de correções
+
+Aplique as migrações 004_movement_history e 005_movement_deletion, nessa ordem, antes de iniciar a API atualizada. No PostgreSQL local, o migrador concede as permissões abaixo ao app.
+
+~~~sql
+GRANT SELECT, INSERT ON TABLE public."MovementRevision" TO agromanage_app;
+~~~
+
+O original permanece em Movement. POST /auth/farms/:farmId/movements/:movementId/corrections recebe os mesmos campos do cadastro e a versão atual em version, começando em zero. A correção cria uma única linha com a próxima versão. A chave composta por lançamento e versão impede correções simultâneas de sobrescreverem uma à outra. Se receber 409, reabra a roça para consultar a versão atual.
+
+A listagem devolve uma linha por lançamento com os valores atuais e as versões anteriores em history, da correção mais recente à mais antiga. Cada item do histórico traz os dados anteriores e o instante da substituição em changedAt. Apenas o valor atual entra no cálculo do resultado.
+
+## Exclusão lógica
+
+POST /auth/farms/:farmId/movements/:movementId/deletions recebe apenas a versão atual, por exemplo `{"version":1}`. A conta proprietária recebe 201 com o identificador e `deleted: true`. Uma nova revisão guarda os últimos valores salvos e marca o lançamento como excluído. A listagem omite esse lançamento. Não é preciso conceder UPDATE ou DELETE à aplicação.
+
+Sem sessão, a resposta é 401. Um lançamento inexistente, excluído ou de outra conta retorna 404. Uma versão desatualizada ou uma gravação concorrente retorna 409. Reabra a roça para conferir os dados antes de tentar novamente. Não há rota de restauração.

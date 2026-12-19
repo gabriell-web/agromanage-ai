@@ -37,6 +37,8 @@ describe('Farms by account', () => {
     amountCents: 12005n,
     description: null,
   };
+  const findEntry = vi.fn();
+  const addRevision = vi.fn();
   const saveEntry = vi.fn();
   const readEntries = vi.fn();
   let app: INestApplication<App>;
@@ -56,7 +58,12 @@ describe('Farms by account', () => {
           findFirst: ({ where }: { where: { id: string } }) =>
             accounts.find((u) => u.id === where.id),
         },
-        movement: { create: saveEntry, findMany: readEntries },
+        movement: {
+          create: saveEntry,
+          findMany: readEntries,
+          findFirst: findEntry,
+        },
+        movementRevision: { create: addRevision },
         farm: {
           findFirst: ({ where }: { where: { ownerId: string; id: string } }) =>
             where.id === 'farm-a' && where.ownerId === 'a'
@@ -104,8 +111,10 @@ describe('Farms by account', () => {
   });
   beforeEach(() => {
     rows.length = 0;
+    findEntry.mockReset().mockResolvedValue({ ...stored, revisions: [] });
+    addRevision.mockReset();
     saveEntry.mockReset().mockResolvedValue(stored);
-    readEntries.mockReset().mockResolvedValue([stored]);
+    readEntries.mockReset().mockResolvedValue([{ ...stored, revisions: [] }]);
   });
   const create = () =>
     request(app.getHttpServer()).post('/auth/farms').set('Origin', origin);
@@ -115,6 +124,110 @@ describe('Farms by account', () => {
   const getEntries = () => request(app.getHttpServer()).get(path);
   const postEntry = () =>
     request(app.getHttpServer()).post(path).set('Origin', origin);
+  const correct = () =>
+    request(app.getHttpServer())
+      .post(path + '/m/corrections')
+      .set('Origin', origin);
+  const change = { ...sample, version: 0, amountCents: 25500 };
+  const remove = () =>
+    request(app.getHttpServer())
+      .post(path + '/m/deletions')
+      .set('Origin', origin);
+  it('only lets the owner delete the current version', async () => {
+    await remove().send({ version: 0 }).expect(401);
+    findEntry.mockResolvedValueOnce(null);
+    await remove().set('Cookie', second).send({ version: 0 }).expect(404);
+    expect(findEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { farmId: 'farm-a', id: 'm', farm: { ownerId: 'b' } },
+      }),
+    );
+    await remove().set('Cookie', first).send(change).expect(400);
+    await remove().set('Cookie', first).send({ version: 1 }).expect(409);
+    expect(addRevision).not.toHaveBeenCalled();
+    addRevision.mockRejectedValueOnce({ code: 'P2002' });
+    await remove().set('Cookie', first).send({ version: 0 }).expect(409);
+  });
+  it('preserves corrected values and hides deleted movements even after reload', async () => {
+    const last = {
+      ...stored,
+      version: 1,
+      amountCents: 25500n,
+      changedAt: new Date(),
+    };
+    findEntry.mockResolvedValueOnce({ ...stored, revisions: [last] });
+    await remove()
+      .set('Cookie', first)
+      .send({ version: 1 })
+      .expect(201, { id: 'm', deleted: true });
+    expect(addRevision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          deleted: true,
+          version: 2,
+          amountCents: 25500n,
+        }),
+      }),
+    );
+    const removed = {
+      ...stored,
+      revisions: [last, { ...last, version: 2, deleted: true }],
+    };
+    readEntries.mockResolvedValueOnce([removed]);
+    await getEntries().set('Cookie', first).expect(200, []);
+    findEntry.mockResolvedValue(removed);
+    await remove().set('Cookie', first).send({ version: 2 }).expect(404);
+    await correct()
+      .set('Cookie', first)
+      .send({ ...change, version: 2 })
+      .expect(404);
+    expect(addRevision).toHaveBeenCalledTimes(1);
+  });
+  it('scopes corrections to the authenticated owner and selected farm', async () => {
+    await correct().send(change).expect(401);
+    findEntry.mockResolvedValueOnce(null);
+    await correct().set('Cookie', second).send(change).expect(404);
+    expect(findEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { farmId: 'farm-a', id: 'm', farm: { ownerId: 'b' } },
+      }),
+    );
+    expect(addRevision).not.toHaveBeenCalled();
+  });
+  it('preserves earlier values and returns the same history on reload', async () => {
+    const changedAt = new Date('2026-12-01T10:00:00Z');
+    const revision = { ...stored, version: 1, amountCents: 25500n, changedAt };
+    addRevision.mockResolvedValueOnce(revision);
+    const saved = await correct().set('Cookie', first).send(change).expect(201);
+    expect(saved.body).toEqual({
+      ...change,
+      id: 'm',
+      description: null,
+      version: 1,
+      history: [
+        { ...sample, description: null, changedAt: changedAt.toISOString() },
+      ],
+    });
+    readEntries.mockResolvedValueOnce([{ ...stored, revisions: [revision] }]);
+    await getEntries().set('Cookie', first).expect(200, [saved.body]);
+  });
+  it('rejects incomplete, unchanged and stale corrections including concurrent writes', async () => {
+    for (const input of [
+      sample,
+      { ...sample, version: 0 },
+      { ...change, ownerId: 'b' },
+      { ...change, amountCents: -1 },
+    ]) {
+      await correct().set('Cookie', first).send(input).expect(400);
+    }
+    await correct()
+      .set('Cookie', first)
+      .send({ ...change, version: 1 })
+      .expect(409);
+    expect(addRevision).not.toHaveBeenCalled();
+    addRevision.mockRejectedValueOnce({ code: 'P2002' });
+    await correct().set('Cookie', first).send(change).expect(409);
+  });
   it('requires an authenticated owner to read or write movements', async () => {
     await getEntries().expect(401);
     await postEntry().send(sample).expect(401);
@@ -140,7 +253,13 @@ describe('Farms by account', () => {
     expect(saveEntry).not.toHaveBeenCalled();
   });
   it('retains cents and calendar date and restricts queries to the selected farm', async () => {
-    const expected = { ...sample, id: 'm', description: null };
+    const expected = {
+      ...sample,
+      id: 'm',
+      description: null,
+      version: 0,
+      history: [],
+    };
     await postEntry().set('Cookie', first).send(sample).expect(201, expected);
     expect(saveEntry).toHaveBeenCalledWith(
       expect.objectContaining({
