@@ -3,12 +3,25 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import {
   addMovement,
+  correctMovement,
+  deleteMovement,
   listMovements,
   type Farm,
   type Movement,
   type MovementInput,
 } from './auth-api';
-import { isoDate, parseCents, totals } from './money';
+import {
+  isoDate,
+  parseCents,
+  mergeMovement,
+  withoutMovement,
+  totals,
+  dateText,
+  quickPeriod,
+  inPeriod,
+  type Period,
+} from './money';
+import { PeriodFilter } from './PeriodFilter';
 import { s } from './farm-styles';
 
 const categories = {
@@ -33,10 +46,6 @@ const money = (value: number) => brl.format(value / 100);
 const types = { receita: 'Receita', despesa: 'Despesa' };
 type Kind = MovementInput['type'];
 
-function dateText(value: string) {
-  const d = value.replace(/\D/g, '').slice(0, 8);
-  return [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join('/');
-}
 function today() {
   const d = new Date();
   return [d.getDate(), d.getMonth() + 1, d.getFullYear()]
@@ -54,6 +63,11 @@ export function Movements({
   expired: () => void;
 }) {
   const [rows, setRows] = useState<Movement[] | null>(null);
+  const [period, setPeriod] = useState<Period>(() => quickPeriod('all'));
+  const [outside, setOutside] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [editing, setEditing] = useState<Movement | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind | null>(null);
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today);
@@ -79,14 +93,38 @@ export function Movements({
     };
   }, [farm.id, expired, retry]);
 
-  function open(type: Kind | null) {
+  function open(type: Kind | null, row: Movement | null = null) {
+    setConfirming(false);
+    setEditing(row);
     setError('');
     setFocus('');
-    setAmount('');
-    setCategory(type === 'receita' ? 'Venda' : '');
-    setDate(today());
-    setDescription('');
+    setAmount(row ? (row.amountCents / 100).toFixed(2).replace('.', ',') : '');
+    setCategory(row?.category ?? (type === 'receita' ? 'Venda' : ''));
+    setDate(row ? row.date.split('-').reverse().join('/') : today());
+    setDescription(row?.description ?? '');
     setKind(type);
+  }
+
+  async function remove() {
+    if (!editing || !confirming || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const id = await deleteMovement(farm.id, editing);
+      if (!id) return expired();
+      setRows((current) => withoutMovement(current ?? [], id));
+      setExpandedId(null);
+      setOutside(false);
+      open(null);
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Reabra a roça para conferir a exclusão.',
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function save() {
@@ -101,22 +139,23 @@ export function Movements({
     setBusy(true);
     setError('');
     try {
-      const saved = await addMovement(farm.id, {
+      const input: MovementInput = {
         type: kind,
         amountCents,
         date: day,
         category,
         description,
-      });
+      };
+      const saved = editing
+        ? await correctMovement(farm.id, editing, input)
+        : await addMovement(farm.id, input);
       if (!saved) {
         expired();
         return;
       }
-      setRows((current) =>
-        [saved, ...(current ?? [])].sort((a, b) =>
-          b.date.localeCompare(a.date),
-        ),
-      );
+      setRows((current) => mergeMovement(current ?? [], saved));
+      setOutside(!inPeriod(saved.date, period));
+      setExpandedId(null);
       open(null);
     } catch (e) {
       setError(
@@ -159,7 +198,8 @@ export function Movements({
       </View>
     );
   }
-  const { income, expenses, result } = totals(rows ?? []);
+  const filtered = (rows ?? []).filter((row) => inPeriod(row.date, period));
+  const { income, expenses, result } = totals(filtered);
   const suggestions = kind
     ? [
         ...new Set([
@@ -173,6 +213,47 @@ export function Movements({
       {error}
     </Text>
   ) : null;
+  if (editing && confirming)
+    return (
+      <>
+        <Text accessibilityRole="header" style={s.title}>
+          Excluir lançamento?
+        </Text>
+        <Text style={s.label}>
+          {types[editing.type]} de {money(editing.amountCents)}
+        </Text>
+        <Text style={s.note}>
+          {editing.description || editing.category} ·{' '}
+          {editing.date.split('-').reverse().join('/')}
+        </Text>
+        <Text style={[s.note, { marginVertical: 18 }]}>
+          O lançamento sairá da lista e do saldo de {farm.name}. O histórico
+          ficará guardado. Não é possível desfazer pelo aplicativo.
+        </Text>
+        {alert}
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={[s.action, { backgroundColor: '#a62924' }]}
+          onPress={remove}
+        >
+          <Text style={s.actionLabel}>
+            {busy ? 'Excluindo…' : 'Confirmar exclusão'}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={[s.back, { alignSelf: 'center' }]}
+          onPress={() => {
+            setError('');
+            setConfirming(false);
+          }}
+        >
+          <Text style={s.backLabel}>Cancelar</Text>
+        </Pressable>
+      </>
+    );
   const backLabel = kind ? 'Voltar ao resumo' : 'Minhas roças';
   return (
     <>
@@ -187,13 +268,33 @@ export function Movements({
         <Text style={s.backLabel}>{backLabel}</Text>
       </Pressable>
       <Text accessibilityRole="header" style={[s.title, { marginBottom: 4 }]}>
-        {kind ? 'Nova ' + kind : farm.name}
+        {editing ? 'Corrigir lançamento' : kind ? 'Nova ' + kind : farm.name}
       </Text>
       <Text style={[s.note, { marginBottom: 18 }]}>
         {kind ? farm.name : farm.crop + ' · ' + farm.municipality}
       </Text>
       {kind ? (
         <>
+          {editing && (
+            <View style={t.chips}>
+              {(['receita', 'despesa'] as const).map((type) => (
+                <Pressable
+                  key={type}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: type === kind }}
+                  style={[t.chip, type === kind && t.active]}
+                  onPress={() => setKind(type)}
+                >
+                  <Text
+                    style={[s.backLabel, type === kind && { color: 'white' }]}
+                  >
+                    {types[type]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           {input('Valor (R$)', amount, setAmount, 20, '0,00', 'decimal-pad')}
           {input(
             'Data',
@@ -246,9 +347,40 @@ export function Movements({
             onPress={save}
           >
             <Text style={s.actionLabel}>
-              {busy ? 'Salvando…' : 'Salvar ' + kind}
+              {busy
+                ? 'Salvando…'
+                : editing
+                  ? 'Salvar correção'
+                  : 'Salvar ' + kind}
             </Text>
           </Pressable>
+          {editing && (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Excluir lançamento"
+                disabled={busy}
+                style={[s.back, { alignSelf: 'center', marginTop: 12 }]}
+                onPress={() => {
+                  setError('');
+                  setConfirming(true);
+                }}
+              >
+                <Feather name="trash-2" size={17} color="#a62924" />
+                <Text style={[s.backLabel, { color: '#a62924' }]}>
+                  Excluir lançamento
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                style={[s.back, { alignSelf: 'center' }]}
+                onPress={() => open(null)}
+              >
+                <Text style={s.backLabel}>Cancelar</Text>
+              </Pressable>
+            </>
+          )}
         </>
       ) : rows === null ? (
         <>
@@ -268,8 +400,24 @@ export function Movements({
         </>
       ) : (
         <>
+          <PeriodFilter
+            period={period}
+            onChange={(next) => {
+              setPeriod(next);
+              setOutside(false);
+            }}
+          />
+          {outside && (
+            <Text
+              accessibilityRole="alert"
+              style={[s.note, { marginBottom: 12 }]}
+            >
+              Lançamento salvo fora do período selecionado. Limpe o filtro para
+              vê-lo.
+            </Text>
+          )}
           <View style={t.summary}>
-            <Text style={t.caption}>Resultado · Todo o período</Text>
+            <Text style={t.caption}>Resultado do período</Text>
             <Text style={t.result}>{money(result)}</Text>
             {(
               [
@@ -311,27 +459,91 @@ export function Movements({
             ))}
           </View>
           <Text style={[s.name, { marginBottom: 12 }]}>Lançamentos</Text>
-          {rows.length === 0 && (
-            <Text style={s.note}>Nenhuma receita ou despesa registrada.</Text>
+          {filtered.length === 0 && (
+            <Text style={s.note}>
+              {rows.length
+                ? 'Nenhum lançamento neste período.'
+                : 'Nenhuma receita ou despesa registrada.'}
+            </Text>
           )}
-          {rows.map((row) => (
-            <View key={row.id} style={[s.row, t.line]}>
-              <View style={{ flex: 1, minWidth: 95 }}>
-                <Text style={s.label}>{row.description || row.category}</Text>
-                <Text style={s.description}>
-                  {row.date.split('-').reverse().join('/')}
-                  {row.description ? ' · ' + row.category : ''}
+          {filtered.map((row) => (
+            <View key={row.id} style={s.row}>
+              <View style={t.line}>
+                <View style={{ flex: 1, minWidth: 95 }}>
+                  <Text style={s.label}>{row.description || row.category}</Text>
+                  <Text style={s.description}>
+                    {row.date.split('-').reverse().join('/')}
+                    {row.description ? ' · ' + row.category : ''}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    s.label,
+                    { color: row.type === 'receita' ? '#096342' : '#963a22' },
+                  ]}
+                >
+                  {row.type === 'receita' ? '+ ' : '− '}
+                  {money(row.amountCents)}
                 </Text>
               </View>
-              <Text
-                style={[
-                  s.label,
-                  { color: row.type === 'receita' ? '#096342' : '#963a22' },
-                ]}
-              >
-                {row.type === 'receita' ? '+ ' : '− '}
-                {money(row.amountCents)}
-              </Text>
+              {Number.isInteger(row.version) && (
+                <View style={t.line}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      'Corrigir ' + (row.description || row.category)
+                    }
+                    style={s.back}
+                    onPress={() => open(row.type, row)}
+                  >
+                    <Feather name="edit-2" size={15} color="#096342" />
+                    <Text style={s.backLabel}>Corrigir</Text>
+                  </Pressable>
+                  {row.history.length > 0 && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: expandedId === row.id }}
+                      style={s.back}
+                      onPress={() =>
+                        setExpandedId(expandedId === row.id ? null : row.id)
+                      }
+                    >
+                      <Text style={s.backLabel}>
+                        Histórico ({row.history.length})
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+              {expandedId === row.id &&
+                row.history.map((old, index) => (
+                  <View
+                    key={row.version - index}
+                    style={{
+                      padding: 12,
+                      backgroundColor: '#f2f6f3',
+                      borderRadius: 10,
+                      gap: 4,
+                    }}
+                  >
+                    <Text style={s.description}>
+                      Antes da correção de{' '}
+                      {new Date(old.changedAt).toLocaleString('pt-BR', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </Text>
+                    <Text style={s.label}>
+                      {types[old.type]} · {money(old.amountCents)}
+                    </Text>
+                    <Text style={s.description}>
+                      {old.date.split('-').reverse().join('/')} · {old.category}
+                    </Text>
+                    {!!old.description && (
+                      <Text style={s.note}>{old.description}</Text>
+                    )}
+                  </View>
+                ))}
             </View>
           ))}
         </>

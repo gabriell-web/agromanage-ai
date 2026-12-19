@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AccountMenu, type AccountActions } from './AccountMenu';
 import { s } from './farm-styles';
 import { Movements } from './Movements';
 import { Pressable, Text, TextInput, View } from 'react-native';
@@ -18,12 +19,10 @@ const fields = [
 const empty = { name: '', crop: '', municipality: '', description: '' };
 
 export function Farms({
-  back,
   expired,
-}: {
-  back: () => void;
-  expired: () => void;
-}) {
+  ...actions
+}: AccountActions & { expired: () => void }) {
+  const [menu, setMenu] = useState(false);
   const [selected, setSelected] = useState<Farm | null>(null);
   const [farms, setFarms] = useState<Farm[] | null>(null);
   const [form, setForm] = useState<FarmInput | null>(null);
@@ -54,7 +53,7 @@ export function Farms({
       setForm(null);
       setMessage('');
       setFocus(null);
-    } else back();
+    }
   }
 
   async function save() {
@@ -85,6 +84,7 @@ export function Farms({
     }
   }
 
+  if (menu) return <AccountMenu {...actions} close={() => setMenu(false)} />;
   if (selected)
     return (
       <Movements
@@ -95,18 +95,57 @@ export function Farms({
     );
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        disabled={busy}
-        style={s.back}
-        onPress={goBack}
-      >
-        <Feather name="arrow-left" color="#096342" size={18} />
-        <Text style={s.backLabel}>{form ? 'Minhas roças' : 'Minha conta'}</Text>
-      </Pressable>
-      <Text accessibilityRole="header" style={s.title}>
-        {form ? 'Nova roça' : 'Minhas roças'}
-      </Text>
+      {form ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Minhas roças"
+            disabled={busy}
+            style={s.back}
+            onPress={goBack}
+          >
+            <Feather name="arrow-left" color="#096342" size={18} />
+            <Text style={s.backLabel}>Minhas roças</Text>
+          </Pressable>
+          <Text accessibilityRole="header" style={s.title}>
+            Nova roça
+          </Text>
+        </>
+      ) : (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            marginBottom: 18,
+          }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={s.note}>Olá, {actions.account.name}!</Text>
+            <Text
+              accessibilityRole="header"
+              style={[s.title, { marginBottom: 0 }]}
+            >
+              Minhas roças
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Menu da conta"
+            onPress={() => setMenu(true)}
+            style={({ pressed }) => ({
+              width: 46,
+              height: 46,
+              borderRadius: 14,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: pressed ? '#d6e8dd' : '#edf5ef',
+            })}
+          >
+            <Feather name="menu" size={23} color="#096342" />
+          </Pressable>
+        </View>
+      )}
       {form ? (
         fields.map(([key, label, example]) => (
           <View key={key} style={s.group}>

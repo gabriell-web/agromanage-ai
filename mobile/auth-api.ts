@@ -21,6 +21,8 @@ async function request(
     | 'movements',
   data?: Record<string, string | number>,
   farmId?: string,
+  correctionId?: string,
+  action: 'corrections' | 'deletions' = 'corrections',
 ) {
   const unavailable = 'Não foi possível conectar ao servidor. Tente novamente.';
   if (!apiUrl || (!__DEV__ && !apiUrl.startsWith('https://')))
@@ -30,7 +32,12 @@ async function request(
   try {
     const path =
       route === 'movements'
-        ? 'farms/' + encodeURIComponent(farmId ?? '') + '/movements'
+        ? 'farms/' +
+          encodeURIComponent(farmId ?? '') +
+          '/movements' +
+          (correctionId
+            ? '/' + encodeURIComponent(correctionId) + '/' + action
+            : '')
         : route;
     const result = await fetch(apiUrl + '/auth/' + path, {
       method: data ? 'POST' : 'GET',
@@ -62,6 +69,16 @@ async function request(
       throw new Error('Informe um nome ou apelido de até 60 caracteres.');
     if (route === 'farms' && result.status === 400)
       throw new Error('Confira o nome da roça, a cultura e o município.');
+    if (action === 'deletions' && [404, 409].includes(result.status))
+      throw new Error(
+        'Lançamento alterado ou indisponível. Reabra a roça para atualizar a lista.',
+      );
+    if (correctionId && result.status === 409)
+      throw new Error(
+        'Outra correção foi salva. Volte à lista de roças e abra esta roça novamente.',
+      );
+    if (correctionId && result.status === 400)
+      throw new Error('Confira os dados e altere pelo menos um campo.');
     if (route === 'movements' && result.status === 404)
       throw new Error('Roça indisponível. Volte à lista de roças.');
     if (route === 'movements' && result.status === 400)
@@ -177,7 +194,44 @@ export type MovementInput = {
 export type Movement = Omit<MovementInput, 'description'> & {
   id: string;
   description: string | null;
+  version: number;
+  history: Array<
+    Omit<MovementInput, 'description'> & {
+      description: string | null;
+      changedAt: string;
+    }
+  >;
 };
+
+export async function deleteMovement(farmId: string, row: Movement) {
+  const response = await request(
+    'movements',
+    { version: row.version },
+    farmId,
+    row.id,
+    'deletions',
+  );
+  if (response.status === 401) return null;
+  const result = await response.json();
+  if (result.id !== row.id || result.deleted !== true)
+    throw new Error('Reabra a roça para conferir a exclusão.');
+  return result.id as string;
+}
+
+export async function correctMovement(
+  farmId: string,
+  row: Movement,
+  data: MovementInput,
+): Promise<Movement | null> {
+  const response = await request(
+    'movements',
+    { ...data, version: row.version },
+    farmId,
+    row.id,
+  );
+  if (response.status === 401) return null;
+  return response.json();
+}
 
 export async function listMovements(
   farmId: string,
