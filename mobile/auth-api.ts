@@ -18,9 +18,12 @@ async function request(
     | 'me'
     | 'profile'
     | 'farms'
+    | 'access'
+    | 'invitations'
+    | Decision
     | 'movements',
   data?: Record<string, string | number>,
-  farmId?: string,
+  resourceId?: string,
   correctionId?: string,
   action: 'corrections' | 'deletions' = 'corrections',
 ) {
@@ -30,15 +33,23 @@ async function request(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 35000);
   try {
-    const path =
-      route === 'movements'
-        ? 'farms/' +
-          encodeURIComponent(farmId ?? '') +
-          '/movements' +
-          (correctionId
-            ? '/' + encodeURIComponent(correctionId) + '/' + action
-            : '')
-        : route;
+    const decision =
+      route === 'accept' || route === 'decline' || route === 'cancel';
+    const invitation =
+      decision || route === 'invitations' || route === 'access';
+    const id = encodeURIComponent(resourceId ?? '');
+    const path = decision
+      ? 'invitations/' + id + '/' + route
+      : (route === 'invitations' || route === 'access') && resourceId
+        ? 'farms/' + id + '/' + route
+        : route === 'movements'
+          ? 'farms/' +
+            id +
+            '/movements' +
+            (correctionId
+              ? '/' + encodeURIComponent(correctionId) + '/' + action
+              : '')
+          : route;
     const result = await fetch(apiUrl + '/auth/' + path, {
       method: data ? 'POST' : 'GET',
       headers: data ? { 'Content-Type': 'application/json' } : {},
@@ -52,7 +63,8 @@ async function request(
     });
     if (
       result.status === 401 &&
-      (route === 'me' ||
+      (invitation ||
+        route === 'me' ||
         route === 'logout' ||
         route === 'profile' ||
         route === 'movements' ||
@@ -65,6 +77,18 @@ async function request(
       throw new Error('Confirme seu e-mail antes de entrar.');
     if (result.status === 429)
       throw new Error('Aguarde um minuto antes de tentar novamente.');
+    if (route === 'access' && [400, 404, 409].includes(result.status))
+      throw new Error('Acesso indisponível ou alterado. Atualize a lista.');
+    if (invitation) {
+      if (result.status === 400)
+        throw new Error('Confira o endereço e use o e-mail de outra pessoa.');
+      if (result.status === 404)
+        throw new Error('Convite ou roça indisponível. Atualize a lista.');
+      if (result.status === 409)
+        throw new Error(
+          'O convite mudou ou a pessoa já participa. Atualize a lista.',
+        );
+    }
     if (route === 'profile' && result.status === 400)
       throw new Error('Informe um nome ou apelido de até 60 caracteres.');
     if (route === 'farms' && result.status === 400)
@@ -99,6 +123,11 @@ async function request(
       profile: 200,
       farms: data ? 201 : 200,
       movements: data ? 201 : 200,
+      access: 200,
+      invitations: data ? 201 : 200,
+      accept: 200,
+      decline: 200,
+      cancel: 200,
       logout: 204,
     };
     if (result.status !== expected[route]) throw new Error(unavailable);
@@ -165,6 +194,7 @@ export type FarmInput = {
   description: string;
 };
 export type Farm = Omit<FarmInput, 'description'> & {
+  role: 'owner' | InviteRole;
   id: string;
   description: string | null;
 };
@@ -182,6 +212,70 @@ export async function createFarm(data: FarmInput): Promise<Farm | null> {
   const response = await request('farms', data);
   if (response.status === 401) return null;
   return response.json();
+}
+
+export type InviteRole = 'reader' | 'contributor';
+type Decision = 'accept' | 'decline' | 'cancel';
+type InviteBase = { id: string; role: InviteRole; expiresAt: string };
+export type Received = InviteBase & {
+  sender: { name: string | null };
+  farm: Pick<Farm, 'name' | 'crop' | 'municipality'>;
+};
+export type Sent = InviteBase & { email: string };
+
+export type Participant = { name: string | null; email: string } & (
+  { role: 'owner' } | { role: InviteRole; userId: string; joinedAt: string }
+);
+export type Member = Extract<Participant, { role: InviteRole }>;
+export async function changeAccess(
+  farmId: string,
+  member: Member,
+  action: InviteRole | 'revoke',
+) {
+  const result = await request(
+    'access',
+    {
+      userId: member.userId,
+      joinedAt: member.joinedAt,
+      currentRole: member.role,
+      action,
+    },
+    farmId,
+  );
+  return result.status !== 401;
+}
+export async function listAccess(
+  farmId: string,
+): Promise<{ participants: Participant[]; invitations: Sent[] } | null> {
+  const response = await request('access', undefined, farmId);
+  if (response.status === 401) return null;
+  const data = await response.json();
+  if (!Array.isArray(data?.participants) || !Array.isArray(data?.invitations))
+    throw new Error('Não foi possível carregar os participantes.');
+  return data;
+}
+export async function listInvitations(): Promise<Received[] | null> {
+  const response = await request('invitations');
+  if (response.status === 401) return null;
+  const rows = await response.json();
+  if (!Array.isArray(rows))
+    throw new Error('Não foi possível carregar os convites.');
+  return rows;
+}
+
+export async function invite(
+  farmId: string,
+  email: string,
+  role: InviteRole,
+): Promise<(Sent & { notification: 'sent' | 'failed' }) | null> {
+  const response = await request('invitations', { email, role }, farmId);
+  if (response.status === 401) return null;
+  return response.json();
+}
+
+export async function decideInvitation(id: string, decision: Decision) {
+  const response = await request(decision, {}, id);
+  return response.status !== 401;
 }
 
 export type MovementInput = {

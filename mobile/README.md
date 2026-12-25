@@ -32,3 +32,13 @@ Para conferir em uma roça com uma venda de R$ 650,00 e uma única despesa de R$
 ## Verificações
 
 Use `npx tsc --noEmit` para conferir a tipagem e `node --test test/money.test.mjs` para testar datas e cálculos com dados fictícios em uma versão do Node com suporte a TypeScript, como a 26.
+
+## Convites e roças compartilhadas
+
+Use a API com a migração 007_farm_invitations aplicada. Em **Minhas roças**, abra uma roça que você administra e escolha **Pessoas e acessos**. Informe o e-mail, escolha **Leitor** ou **Colaborador** e toque em **Revisar convite**. Só a confirmação **Enviar convite por e-mail** cria o convite e tenta enviar uma mensagem real. Confira os pendentes na mesma tela. Cancelar um convite pendente impede o aceite. O responsável vê os participantes ativos, com função e nome, no início de Pessoas e acessos. A lista inclui o próprio responsável e mostra o e-mail dos convidados aceitos. A tela consulta as duas listas a cada 15 segundos enquanto estiver ativa e fora da revisão do convite. Use **Atualizar** para conferir imediatamente.
+
+No menu **⋮** ao lado do participante, escolha a outra função ou **Remover acesso**. Confira o nome, o e-mail e a roça antes de confirmar. Cancelar preserva o vínculo. A remoção mantém os lançamentos e exige novo convite para voltar. A API verifica o vínculo nas próximas consultas. Com a roça compartilhada aberta, o aplicativo confere as permissões ao voltar ao primeiro plano e a cada 15 segundos enquanto ativo.
+
+Na outra conta, entre com o e-mail confirmado do convite. Em **Minhas roças → Convites**, confira a roça, a permissão e o remetente. Ao aceitar, a lista é recarregada e a roça aparece em **Compartilhadas comigo**. Use **Atualizar** na caixa de convites para consultar mudanças. O convite dura sete dias.
+
+Os dois perfis convidados podem consultar os lançamentos ativos e filtrar o resultado. A escrita pelo colaborador ainda não está disponível. Para testar sem enviar mensagens, use uma API isolada com VerificationMail substituído por uma simulação.

@@ -56,10 +56,12 @@ function today() {
 export function Movements({
   farm,
   back,
+  people,
   expired,
 }: {
   farm: Farm;
   back: () => void;
+  people: () => void;
   expired: () => void;
 }) {
   const [rows, setRows] = useState<Movement[] | null>(null);
@@ -400,6 +402,23 @@ export function Movements({
         </>
       ) : (
         <>
+          {farm.role === 'owner' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Pessoas e acessos"
+              onPress={people}
+              style={[s.back, { marginBottom: 10 }]}
+            >
+              <Feather name="users" size={18} color="#096342" />
+              <Text style={s.backLabel}>Pessoas e acessos</Text>
+            </Pressable>
+          ) : (
+            <Text style={[s.note, { marginBottom: 14 }]}>
+              {farm.role === 'contributor'
+                ? 'Colaborador · Lançamentos ainda não liberados'
+                : 'Leitor · Somente consulta'}
+            </Text>
+          )}
           <PeriodFilter
             period={period}
             onChange={(next) => {
@@ -431,33 +450,35 @@ export function Movements({
               </View>
             ))}
           </View>
-          <View style={t.actions}>
-            {(['receita', 'despesa'] as const).map((type) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={'Nova ' + type}
-                key={type}
-                style={[t.add, type === 'despesa' && t.out]}
-                onPress={() => open(type)}
-              >
-                <Feather
-                  name={
-                    type === 'receita' ? 'arrow-down-left' : 'arrow-up-right'
-                  }
-                  size={18}
-                  color={type === 'receita' ? '#096342' : '#963a22'}
-                />
-                <Text
-                  style={[
-                    s.backLabel,
-                    type === 'despesa' && { color: '#963a22' },
-                  ]}
+          {farm.role === 'owner' && (
+            <View style={t.actions}>
+              {(['receita', 'despesa'] as const).map((type) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={'Nova ' + type}
+                  key={type}
+                  style={[t.add, type === 'despesa' && t.out]}
+                  onPress={() => open(type)}
                 >
-                  {types[type]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+                  <Feather
+                    name={
+                      type === 'receita' ? 'arrow-down-left' : 'arrow-up-right'
+                    }
+                    size={18}
+                    color={type === 'receita' ? '#096342' : '#963a22'}
+                  />
+                  <Text
+                    style={[
+                      s.backLabel,
+                      type === 'despesa' && { color: '#963a22' },
+                    ]}
+                  >
+                    {types[type]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <Text style={[s.name, { marginBottom: 12 }]}>Lançamentos</Text>
           {filtered.length === 0 && (
             <Text style={s.note}>
@@ -486,7 +507,7 @@ export function Movements({
                   {money(row.amountCents)}
                 </Text>
               </View>
-              {Number.isInteger(row.version) && (
+              {farm.role === 'owner' && Number.isInteger(row.version) && (
                 <View style={t.line}>
                   <Pressable
                     accessibilityRole="button"

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { AccountMenu, type AccountActions } from './AccountMenu';
 import { s } from './farm-styles';
+import { Invitations, roleLabel } from './Invitations';
 import { Movements } from './Movements';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { createFarm, listFarms, type Farm, type FarmInput } from './auth-api';
 
@@ -22,6 +23,7 @@ export function Farms({
   expired,
   ...actions
 }: AccountActions & { expired: () => void }) {
+  const [invites, setInvites] = useState(false);
   const [menu, setMenu] = useState(false);
   const [selected, setSelected] = useState<Farm | null>(null);
   const [farms, setFarms] = useState<Farm[] | null>(null);
@@ -47,6 +49,48 @@ export function Farms({
       active = false;
     };
   }, [retry, expired]);
+
+  // Revalida uma roça compartilhada mesmo quando a sessão continua aberta.
+  const sharedId = selected && selected.role !== 'owner' ? selected.id : null;
+  useEffect(() => {
+    if (!sharedId) return;
+    let active = true,
+      loading = false;
+    async function check() {
+      if (!active || loading) return;
+      loading = true;
+      try {
+        const rows = await listFarms();
+        if (!active) return;
+        if (!rows) return expired();
+        const current = rows.find((row) => row.id === sharedId);
+        setFarms(rows);
+        setSelected(current ?? null);
+        if (!current) setMessage('Você não tem mais acesso a essa roça.');
+      } catch {
+        if (!active) return;
+        setSelected(null);
+        setFarms(null);
+        setMessage(
+          'Não foi possível confirmar o acesso. Atualize a lista de roças.',
+        );
+      } finally {
+        loading = false;
+      }
+    }
+    void check();
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void check();
+    }, 15000);
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      listener.remove();
+    };
+  }, [sharedId, expired]);
 
   function goBack() {
     if (form) {
@@ -84,11 +128,27 @@ export function Farms({
     }
   }
 
+  if (invites)
+    return (
+      <Invitations
+        farm={selected}
+        expired={expired}
+        back={() => {
+          setInvites(false);
+          if (!selected) {
+            setFarms(null);
+            setMessage('');
+            setRetry((n) => n + 1);
+          }
+        }}
+      />
+    );
   if (menu) return <AccountMenu {...actions} close={() => setMenu(false)} />;
   if (selected)
     return (
       <Movements
         farm={selected}
+        people={() => setInvites(true)}
         expired={expired}
         back={() => setSelected(null)}
       />
@@ -146,6 +206,17 @@ export function Farms({
           </Pressable>
         </View>
       )}
+      {!form && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Convites"
+          style={[s.back, { marginBottom: 10 }]}
+          onPress={() => setInvites(true)}
+        >
+          <Feather name="mail" size={18} color="#096342" />
+          <Text style={s.backLabel}>Convites</Text>
+        </Pressable>
+      )}
       {form ? (
         fields.map(([key, label, example]) => (
           <View key={key} style={s.group}>
@@ -174,26 +245,54 @@ export function Farms({
       ) : farms.length === 0 ? (
         <Text style={s.note}>Cadastre sua primeira roça para começar.</Text>
       ) : (
-        farms.map((row) => (
-          <Pressable
-            key={row.id}
-            style={[s.row, { flexDirection: 'row', alignItems: 'center' }]}
-            accessibilityRole="button"
-            accessibilityLabel={'Abrir ' + row.name}
-            onPress={() => setSelected(row)}
-          >
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={s.name}>{row.name}</Text>
-              <Text style={s.note}>
-                {row.crop} · {row.municipality}
-              </Text>
-              {row.description && (
-                <Text style={s.description}>{row.description}</Text>
-              )}
-            </View>
-            <Feather name="chevron-right" size={22} color="#096342" />
-          </Pressable>
-        ))
+        (['owner', 'shared'] as const).map((group) => {
+          const rows = farms.filter(
+            (row) => (row.role === 'owner') === (group === 'owner'),
+          );
+          return (
+            rows.length > 0 && (
+              <View key={group}>
+                {group === 'shared' && (
+                  <Text
+                    accessibilityRole="header"
+                    style={[s.name, { marginVertical: 14 }]}
+                  >
+                    Compartilhadas comigo
+                  </Text>
+                )}
+                {rows.map((row) => (
+                  <Pressable
+                    key={row.id}
+                    style={[
+                      s.row,
+                      { flexDirection: 'row', alignItems: 'center' },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={'Abrir ' + row.name}
+                    onPress={() => {
+                      setMessage('');
+                      setSelected(row);
+                    }}
+                  >
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={s.name}>{row.name}</Text>
+                      <Text style={s.note}>
+                        {row.crop} · {row.municipality}
+                      </Text>
+                      {row.role !== 'owner' && (
+                        <Text style={s.backLabel}>{roleLabel(row.role)}</Text>
+                      )}
+                      {row.description && (
+                        <Text style={s.description}>{row.description}</Text>
+                      )}
+                    </View>
+                    <Feather name="chevron-right" size={22} color="#096342" />
+                  </Pressable>
+                ))}
+              </View>
+            )
+          );
+        })
       )}
       {message !== '' && (
         <Text accessibilityRole="alert" style={s.error}>
