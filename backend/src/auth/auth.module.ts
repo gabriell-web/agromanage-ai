@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { InvitationsController } from '../farms/invitations.controller.js';
+import { InvitationsService } from '../farms/invitations.service.js';
 import { MovementsController } from '../farms/movements.controller.js';
 import { FarmsController } from '../farms/farms.controller.js';
 import { AccountSession } from './account-session.js';
@@ -30,7 +32,18 @@ import { VerificationMail } from './verification-mail.js';
     }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 10 }]),
   ],
-  controllers: [AuthController, FarmsController, MovementsController],
-  providers: [AuthService, VerificationCodes, VerificationMail, AccountSession],
+  controllers: [
+    AuthController,
+    FarmsController,
+    MovementsController,
+    InvitationsController,
+  ],
+  providers: [
+    AuthService,
+    VerificationCodes,
+    VerificationMail,
+    AccountSession,
+    InvitationsService,
+  ],
 })
 export class AuthModule {}

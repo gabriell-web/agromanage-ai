@@ -24,6 +24,21 @@ describe('Farms by account', () => {
   const password = 'local fixture';
   type Farm = typeof farm & { description: string | null; ownerId: string };
   const rows: Farm[] = [];
+  type Access = {
+    OR: [
+      { ownerId: string },
+      { members: { some: { userId: string; revokedAt: null } } },
+    ];
+  };
+  let shared = false;
+  function canRead(where: Access, ownerId: string) {
+    const [owner, member] = where.OR;
+    const filter = member.members.some;
+    return (
+      owner.ownerId === ownerId ||
+      (shared && filter.userId === 'b' && filter.revokedAt === null)
+    );
+  }
   const sample = {
     type: 'despesa',
     category: 'Sementes',
@@ -65,9 +80,14 @@ describe('Farms by account', () => {
         },
         movementRevision: { create: addRevision },
         farm: {
-          findFirst: ({ where }: { where: { ownerId: string; id: string } }) =>
-            where.id === 'farm-a' && where.ownerId === 'a'
-              ? { id: where.id }
+          findFirst: ({
+            where,
+          }: {
+            where: { id: string } & (Access | { ownerId: string });
+          }) =>
+            where.id === 'farm-a' &&
+            ('OR' in where ? canRead(where, 'a') : where.ownerId === 'a')
+              ? { id: where.id, ownerId: 'a' }
               : null,
           create: ({ data }: { data: Farm }) => {
             rows.push(data);
@@ -79,11 +99,22 @@ describe('Farms by account', () => {
               description: data.description,
             };
           },
-          findMany: ({ where }: { where: { ownerId: string } }) =>
+          findMany: ({
+            where,
+            select,
+          }: {
+            where: Access;
+            select: { members: { where: { userId: string } } };
+          }) =>
             rows
-              .filter((row) => row.ownerId === where.ownerId)
+              .filter((row) => canRead(where, row.ownerId))
               .map((row) => ({
                 id: '1',
+                ownerId: row.ownerId,
+                members:
+                  shared && select.members.where.userId === 'b'
+                    ? [{ role: 'reader' }]
+                    : [],
                 name: row.name,
                 crop: row.crop,
                 municipality: row.municipality,
@@ -111,6 +142,7 @@ describe('Farms by account', () => {
   });
   beforeEach(() => {
     rows.length = 0;
+    shared = false;
     findEntry.mockReset().mockResolvedValue({ ...stored, revisions: [] });
     addRevision.mockReset();
     saveEntry.mockReset().mockResolvedValue(stored);
@@ -278,6 +310,75 @@ describe('Farms by account', () => {
     );
   });
 
+  it('lists the shared farm only while membership is active without exposing user identifiers', async () => {
+    rows.push({ ...farm, description: null, ownerId: 'a' });
+    shared = true;
+    await list()
+      .set('Cookie', second)
+      .expect(200, [{ ...farm, id: '1', description: null, role: 'reader' }]);
+    shared = false;
+    await list().set('Cookie', second).expect(200, []);
+  });
+
+  it('shows active values to a reader without disclosing older or deleted values', async () => {
+    shared = true;
+    const latest = {
+      ...stored,
+      version: 1,
+      amountCents: 13500n,
+      changedAt: new Date(),
+      deleted: false,
+    };
+    readEntries.mockResolvedValueOnce([
+      { ...stored, revisions: [latest] },
+      { ...stored, id: 'gone', revisions: [{ ...latest, deleted: true }] },
+    ]);
+    await getEntries()
+      .set('Cookie', second)
+      .expect(200, [
+        {
+          ...sample,
+          amountCents: 13500,
+          id: 'm',
+          description: null,
+          history: [],
+        },
+      ]);
+    expect(readEntries).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          farmId: 'farm-a',
+          farm: {
+            OR: [
+              { ownerId: 'b' },
+              { members: { some: { userId: 'b', revokedAt: null } } },
+            ],
+          },
+        },
+      }),
+    );
+    shared = false;
+    await getEntries().set('Cookie', second).expect(404);
+    expect(readEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps creation and revisions restricted to the owner when a reader is active', async () => {
+    shared = true;
+    await postEntry().set('Cookie', second).send(sample).expect(404);
+    findEntry.mockResolvedValue(null);
+    await correct().set('Cookie', second).send(change).expect(404);
+    await remove().set('Cookie', second).send({ version: 0 }).expect(404);
+    expect(saveEntry).not.toHaveBeenCalled();
+    expect(addRevision).not.toHaveBeenCalled();
+    expect(findEntry).toHaveBeenCalledTimes(2);
+    for (const [query] of findEntry.mock.calls)
+      expect(query.where).toEqual({
+        farmId: 'farm-a',
+        id: 'm',
+        farm: { ownerId: 'b' },
+      });
+  });
+
   it('requires login for both operations', async () => {
     await list().expect(401);
     await create().send(farm).expect(401);
@@ -301,7 +402,7 @@ describe('Farms by account', () => {
   });
 
   it('links the farm to the session and isolates two signed-in producers', async () => {
-    const expected = { ...farm, id: '1', description: null };
+    const expected = { ...farm, id: '1', description: null, role: 'owner' };
     await create()
       .set('Cookie', first)
       .send({ ...farm, name: '  Roça do Alto  ' })

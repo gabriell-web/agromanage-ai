@@ -1,3 +1,4 @@
+import { invitationMessage } from './invitation-message.js';
 import { verificationMessage } from './verification-message.js';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createTransport } from 'nodemailer';
@@ -23,6 +24,10 @@ export class VerificationMail {
 
   async send(email: string, code: string) {
     return this.deliver(email, verificationMessage(code));
+  }
+
+  async sendInvitation(email: string) {
+    return this.deliver(email, invitationMessage());
   }
 
   async sendPreview() {

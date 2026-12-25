@@ -20,6 +20,8 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   farms           Farm[]
+  memberships     FarmMember[]
+  invitationsSent FarmInvitation[]
 }
 
 model Farm {
@@ -33,8 +35,54 @@ model Farm {
   createdAt    DateTime @default(now())
 
   movements    Movement[]
+  members      FarmMember[]
+  invitations  FarmInvitation[]
 
   @@index([ownerId, createdAt])
+}
+
+enum FarmRole {
+  reader
+  contributor
+}
+
+model FarmMember {
+  farmId    String
+  userId    String
+  role      FarmRole  @default(reader)
+  joinedAt  DateTime  @default(now())
+  revokedAt DateTime?
+  farm      Farm      @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([farmId, userId])
+  @@index([userId, revokedAt])
+}
+
+enum InvitationStatus {
+  pending
+  accepted
+  declined
+  cancelled
+  expired
+}
+
+model FarmInvitation {
+  id        String           @id @default(uuid())
+  farmId    String
+  senderId  String
+  email     String           @db.VarChar(254)
+  role      FarmRole         @default(reader)
+  status    InvitationStatus @default(pending)
+  createdAt DateTime         @default(now())
+  expiresAt DateTime
+  closedAt  DateTime?
+  farm      Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  sender    User             @relation(fields: [senderId], references: [id], onDelete: Restrict)
+
+  // A migração 007 restringe convites pendentes a um por roça e endereço.
+  @@index([email, status, expiresAt])
+  @@index([farmId, status])
 }
 
 enum MovementType {

@@ -17,6 +17,8 @@ import { z } from 'zod';
 import type { Account } from '../auth/account-session.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+import { readableFarm } from './farm-access.js';
+
 const inputSchema = z.strictObject({
   type: z.enum(['receita', 'despesa']),
   amountCents: z.int().min(1).max(99_999_999_999),
@@ -103,15 +105,29 @@ export class MovementsController {
   @Get()
   @Header('Cache-Control', 'no-store')
   async list(@CurrentUser() account: Account, @Param('farmId') farmId: string) {
-    await this.checkOwner(farmId, account.id);
+    const access = readableFarm(account.id);
+    const farm = await this.prisma.farm.findFirst({
+      where: { id: farmId, ...access },
+      select: { ownerId: true },
+    });
+    if (!farm) throw new NotFoundException('Roça não encontrada.');
+    const owner = farm.ownerId === account.id;
     const rows = await this.prisma.movement.findMany({
-      where: { farmId, farm: { ownerId: account.id } },
+      where: { farmId, farm: owner ? { ownerId: account.id } : access },
       select: withHistory,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
     });
     return rows
       .filter((row) => !row.revisions.at(-1)?.deleted)
-      .map(serialize)
+      .map((row) =>
+        owner
+          ? serialize(row)
+          : {
+              id: row.id,
+              ...values(row.revisions.at(-1) ?? row),
+              history: [],
+            },
+      )
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 

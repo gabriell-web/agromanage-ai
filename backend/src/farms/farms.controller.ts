@@ -14,6 +14,8 @@ import { z } from 'zod';
 import type { Account } from '../auth/account-session.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+import { activeMembership, readableFarm } from './farm-access.js';
+
 const required = z
   .string()
   .trim()
@@ -43,22 +45,33 @@ export class FarmsController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  list(@CurrentUser() account: Account) {
-    return this.prisma.farm.findMany({
-      where: { ownerId: account.id },
-      select: fields,
+  async list(@CurrentUser() account: Account) {
+    const farms = await this.prisma.farm.findMany({
+      where: readableFarm(account.id),
+      select: {
+        ...fields,
+        ownerId: true,
+        members: {
+          where: activeMembership(account.id),
+          select: { role: true },
+        },
+      },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return farms.flatMap(({ ownerId, members, ...farm }) => {
+      const role = ownerId === account.id ? 'owner' : members[0]?.role;
+      return role ? [{ ...farm, role }] : [];
     });
   }
 
   @Post()
   @Header('Cache-Control', 'no-store')
-  create(@CurrentUser() account: Account, @Body() input: unknown) {
+  async create(@CurrentUser() account: Account, @Body() input: unknown) {
     const result = farmInput.safeParse(input);
     if (!result.success)
       throw new BadRequestException('Confira os dados da roça.');
     const { name, crop, municipality, description } = result.data;
-    return this.prisma.farm.create({
+    const farm = await this.prisma.farm.create({
       data: {
         ownerId: account.id,
         name,
@@ -68,5 +81,6 @@ export class FarmsController {
       },
       select: fields,
     });
+    return { ...farm, role: 'owner' };
   }
 }

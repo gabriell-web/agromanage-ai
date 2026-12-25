@@ -65,3 +65,36 @@ A listagem devolve uma linha por lançamento com os valores atuais e as versões
 POST /auth/farms/:farmId/movements/:movementId/deletions recebe apenas a versão atual, por exemplo `{"version":1}`. A conta proprietária recebe 201 com o identificador e `deleted: true`. Uma nova revisão guarda os últimos valores salvos e marca o lançamento como excluído. A listagem omite esse lançamento. Não é preciso conceder UPDATE ou DELETE à aplicação.
 
 Sem sessão, a resposta é 401. Um lançamento inexistente, excluído ou de outra conta retorna 404. Uma versão desatualizada ou uma gravação concorrente retorna 409. Reabra a roça para conferir os dados antes de tentar novamente. Não há rota de restauração.
+
+## Consulta compartilhada por roça
+
+Aplicar 006_farm_members antes de iniciar a API atualizada. Na instalação local, o migrador concede apenas leitura do vínculo nesta etapa.
+
+~~~sql
+GRANT SELECT ON TABLE public."FarmMember" TO agromanage_app;
+~~~
+
+Farm.ownerId continua identificando o responsável. FarmMember usa o par farmId e userId como chave. O papel padrão é reader. Um vínculo com revokedAt preenchido não dá acesso. A migração não cria vínculos para roças existentes.
+
+GET /auth/farms lista as roças próprias e as compartilhadas com vínculo ativo, indicando role (owner, reader ou contributor) sem expor identificadores de outras contas. POST /auth/farms retorna owner e usa a conta da sessão. GET /auth/farms/:farmId/movements entrega aos membros apenas os valores atuais de lançamentos ativos, com history vazio e sem version. O responsável mantém o histórico das correções.
+
+Nesta etapa reader e contributor só consultam. A criação de lançamentos por colaboradores continua pendente. Apenas o responsável pode criar, corrigir ou excluir lançamentos. Operações sem vínculo ou fora da permissão respondem 404.
+
+## Convites por e-mail
+
+Após 006, aplique 007_farm_invitations. Mantenha SELECT em FarmMember e conceda as permissões adicionais abaixo com a conta de migração local.
+
+~~~sql
+GRANT SELECT, INSERT ON TABLE public."FarmInvitation" TO agromanage_app;
+GRANT UPDATE ("status", "closedAt") ON TABLE public."FarmInvitation" TO agromanage_app;
+GRANT INSERT ON TABLE public."FarmMember" TO agromanage_app;
+GRANT UPDATE ("role", "joinedAt", "revokedAt") ON TABLE public."FarmMember" TO agromanage_app;
+~~~
+
+- POST /auth/farms/:farmId/invitations recebe email e role (reader por padrão ou contributor). Somente o responsável convida. Um reenvio após um minuto substitui o convite anterior. A resposta 201 contém notification igual a sent quando o SMTP aceita a mensagem ou failed quando o aviso falha. O convite continua na caixa do destinatário. A mensagem não inclui dados da roça nem concede acesso por link.
+- GET /auth/farms/:farmId/invitations lista os convites pendentes do responsável. GET /auth/invitations lista os recebidos pelo e-mail confirmado da sessão, mesmo quando a conta foi criada depois do convite.
+- POST /auth/invitations/:id/accept e POST /auth/invitations/:id/decline são exclusivos do destinatário. POST /auth/invitations/:id/cancel é reservado ao responsável que convidou. As decisões usam a sessão e não exigem corpo. Apenas aceitar cria ou reativa o vínculo com o papel salvo. A validade é de sete dias. Convites encerrados ou vencidos não podem ser usados.
+- O índice parcial da migração mantém um convite pendente por endereço e roça. O prazo é conferido na consulta e na decisão. O reenvio marca como expirado um convite antigo vencido. Uma disputa de gravação pode retornar 409. Atualize a lista antes de tentar novamente.
+- GET /auth/farms/:farmId/access é exclusivo do responsável. Retorna participants (responsável e vínculos ativos, com nome, e-mail e função) e invitations (convites pendentes válidos) na mesma transação.
+- POST /auth/farms/:farmId/access recebe userId, joinedAt e currentRole do participante exibido e action (reader, contributor ou revoke). O responsável só pode alterar outro participante ativo daquela roça. A data de entrada e a função atual devem coincidir para evitar aplicar uma confirmação antiga a outro vínculo. A remoção grava revokedAt sem apagar lançamentos ou versões. Um novo acesso requer novo convite e aceite.
+- A interface de convites está integrada à prévia local. Para testes sem envio real, substitua VerificationMail no módulo de testes. Não convide usuários reais nesta etapa de desenvolvimento.
