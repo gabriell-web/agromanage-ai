@@ -1,6 +1,7 @@
 import { PhotoController, PHOTO_DIR } from './photo.controller.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { SplitController } from '../farms/split.controller.js';
 import { Module } from '@nestjs/common';
 import { InvitationsController } from '../farms/invitations.controller.js';
 import { InvitationsService } from '../farms/invitations.service.js';
@@ -39,6 +40,7 @@ import { VerificationMail } from './verification-mail.js';
     AuthController,
     PhotoController,
     FarmsController,
+    SplitController,
     MovementsController,
     InvitationsController,
   ],

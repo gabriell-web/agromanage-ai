@@ -105,6 +105,10 @@ GET /auth/photo retorna photo com uma miniatura JPEG em base64 ou null. POST /au
 
 O servidor local grava um arquivo por conta em ~/.agromanage/photos, fora da pasta pública e do repositório. Para uma implantação, prever armazenamento persistente privado, backup e remoção junto com a conta.
 
+## Partilha por roça
+
+Depois da migração 009_farm_split, conceda GRANT SELECT, INSERT ON TABLE public."FarmSplit" TO agromanage_app; com a conta de migração. GET /auth/farms/:farmId/split entrega a versão mais recente para o responsável e membros ativos. Sem regra, retorna version 0 e shares vazio. POST na mesma rota aceita apenas o responsável. Envie version atual e shares com pelo menos dois objetos contendo name distinto e share inteiro em centésimos de ponto percentual, somando 10000. Cada gravação cria uma versão. Conflitos retornam 409. Não há pagamento ou fechamento contábil. A regra atual se aplica a qualquer período simulado.
+
 ## Reenvio de lançamentos
 
 POST /auth/farms/:farmId/movements aceita requestId UUID v4 gerado uma vez por novo formulário. O servidor deriva a chave do lançamento a partir de roça, conta autenticada e requestId. A chave primária e a inserção com skipDuplicates evitam duplicação mesmo em solicitações simultâneas. A autorização é verificada em cada tentativa. Um reenvio com os mesmos campos originais retorna o estado atual do lançamento com 201. Dados divergentes ou lançamento excluído retornam 409. Clientes antigos que omitem requestId não contam com a proteção.

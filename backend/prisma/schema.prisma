@@ -27,6 +27,16 @@ model User {
   revisions       MovementRevision[]
 }
 
+model FarmSplit {
+  farmId    String
+  farm      Farm     @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  version   Int
+  shares    Json
+  createdAt DateTime @default(now())
+
+  @@id([farmId, version])
+}
+
 model Farm {
   id           String   @id @default(uuid())
   ownerId      String
@@ -40,6 +50,7 @@ model Farm {
   movements   Movement[]
   members     FarmMember[]
   invitations FarmInvitation[]
+  splits      FarmSplit[]
 
   @@index([ownerId, createdAt])
 }
