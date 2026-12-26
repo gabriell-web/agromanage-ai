@@ -4,6 +4,13 @@
     "slug": "agromanage-ai",
     "version": "1.0.0",
     "orientation": "portrait",
+    "plugins": [
+      ["expo-image-picker", {
+        "photosPermission": "Escolha uma imagem para sua foto de perfil.",
+        "cameraPermission": false,
+        "microphonePermission": false
+      }]
+    ],
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {

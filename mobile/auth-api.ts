@@ -17,12 +17,13 @@ async function request(
     | 'logout'
     | 'me'
     | 'profile'
+    | 'photo'
     | 'farms'
     | 'access'
     | 'invitations'
     | Decision
     | 'movements',
-  data?: Record<string, string | number>,
+  data?: Record<string, string | number | null>,
   resourceId?: string,
   correctionId?: string,
   action: 'corrections' | 'deletions' = 'corrections',
@@ -67,6 +68,7 @@ async function request(
         route === 'me' ||
         route === 'logout' ||
         route === 'profile' ||
+        route === 'photo' ||
         route === 'movements' ||
         route === 'farms')
     )
@@ -89,6 +91,8 @@ async function request(
           'O convite mudou ou a pessoa já participa. Atualize a lista.',
         );
     }
+    if (route === 'photo' && !result.ok)
+      throw new Error('Não foi possível atualizar a foto. Tente novamente.');
     if (route === 'profile' && result.status === 400)
       throw new Error('Informe um nome ou apelido de até 60 caracteres.');
     if (route === 'farms' && result.status === 400)
@@ -121,6 +125,7 @@ async function request(
       login: 200,
       me: 200,
       profile: 200,
+      photo: 200,
       farms: data ? 201 : 200,
       movements: data ? 201 : 200,
       access: 200,
@@ -151,6 +156,20 @@ export async function registerAccount(
 
 export async function verifyEmail({ email, attemptId }: Attempt, code: string) {
   await request('verify-email', { email, attemptId, code });
+}
+
+export async function profilePhoto(
+  photo?: string | null,
+): Promise<{ photo: string | null } | null> {
+  const response = await request(
+    'photo',
+    photo === undefined ? undefined : { photo },
+  );
+  if (response.status === 401) return null;
+  const data = await response.json();
+  if (data.photo !== null && typeof data.photo !== 'string')
+    throw new Error('Foto indisponível.');
+  return { photo: data.photo };
 }
 
 export type Account = { email: string; name: string | null };

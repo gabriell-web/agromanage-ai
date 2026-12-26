@@ -5,7 +5,13 @@ import { Invitations, roleLabel } from './Invitations';
 import { Movements } from './Movements';
 import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { createFarm, listFarms, type Farm, type FarmInput } from './auth-api';
+import {
+  createFarm,
+  listInvitations,
+  listFarms,
+  type Farm,
+  type FarmInput,
+} from './auth-api';
 
 const fields = [
   ['name', 'Nome da roça', 'Roça do Alto'],
@@ -49,6 +55,41 @@ export function Farms({
       active = false;
     };
   }, [retry, expired]);
+
+  const [pending, setPending] = useState(0);
+  const home = !invites && !menu && !selected && !form;
+  useEffect(() => {
+    if (!home) return;
+    let active = true;
+    let loading = false;
+    async function refresh() {
+      if (!active || loading) return;
+      loading = true;
+      try {
+        const items = await listInvitations();
+        if (!active) return;
+        if (!items) return expired();
+        setPending(items.length);
+      } catch {
+        // A lista de roças continua disponível mesmo se os convites falharem.
+        if (active) setPending(0);
+      } finally {
+        loading = false;
+      }
+    }
+    void refresh();
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void refresh();
+    }, 30000);
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refresh();
+    });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      listener.remove();
+    };
+  }, [home, expired]);
 
   // Revalida uma roça compartilhada mesmo quando a sessão continua aberta.
   const sharedId = selected && selected.role !== 'owner' ? selected.id : null;
@@ -143,7 +184,14 @@ export function Farms({
         }}
       />
     );
-  if (menu) return <AccountMenu {...actions} close={() => setMenu(false)} />;
+  if (menu)
+    return (
+      <AccountMenu
+        expired={expired}
+        {...actions}
+        close={() => setMenu(false)}
+      />
+    );
   if (selected)
     return (
       <Movements
@@ -209,11 +257,27 @@ export function Farms({
       {!form && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Convites"
+          accessibilityLabel={
+            pending
+              ? 'Convites, ' +
+                pending +
+                (pending === 1 ? ' pendente' : ' pendentes')
+              : 'Convites'
+          }
           style={[s.back, { marginBottom: 10 }]}
-          onPress={() => setInvites(true)}
+          onPress={() => {
+            setPending(0);
+            setInvites(true);
+          }}
         >
-          <Feather name="mail" size={18} color="#096342" />
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Feather name="mail" size={21} color="#096342" />
+            {pending > 0 && (
+              <View style={s.inviteBadge}>
+                <Text style={s.inviteNumber}>{pending}</Text>
+              </View>
+            )}
+          </View>
           <Text style={s.backLabel}>Convites</Text>
         </Pressable>
       )}
@@ -251,24 +315,44 @@ export function Farms({
           );
           return (
             rows.length > 0 && (
-              <View key={group}>
-                {group === 'shared' && (
+              <View key={group} style={s.farmSection}>
+                <View
+                  style={[
+                    s.sectionHeading,
+                    group === 'shared' && { backgroundColor: '#f1f4f8' },
+                  ]}
+                >
+                  <Feather
+                    name={group === 'owner' ? 'home' : 'users'}
+                    color={group === 'owner' ? '#096342' : '#38536b'}
+                    size={17}
+                  />
                   <Text
                     accessibilityRole="header"
-                    style={[s.name, { marginVertical: 14 }]}
+                    style={[
+                      s.sectionTitle,
+                      group === 'shared' && { color: '#38536b' },
+                    ]}
                   >
-                    Compartilhadas comigo
+                    {group === 'owner'
+                      ? 'Roças próprias'
+                      : 'Compartilhadas comigo'}
                   </Text>
-                )}
-                {rows.map((row) => (
+                </View>
+                {rows.map((row, index) => (
                   <Pressable
                     key={row.id}
-                    style={[
-                      s.row,
-                      { flexDirection: 'row', alignItems: 'center' },
+                    style={({ pressed }) => [
+                      s.farmItem,
+                      index > 0 && { borderTopWidth: 1 },
+                      pressed && { backgroundColor: '#f7faf8' },
                     ]}
                     accessibilityRole="button"
-                    accessibilityLabel={'Abrir ' + row.name}
+                    accessibilityLabel={
+                      'Abrir ' +
+                      row.name +
+                      (row.role === 'owner' ? '' : ', ' + roleLabel(row.role))
+                    }
                     onPress={() => {
                       setMessage('');
                       setSelected(row);
@@ -280,7 +364,7 @@ export function Farms({
                         {row.crop} · {row.municipality}
                       </Text>
                       {row.role !== 'owner' && (
-                        <Text style={s.backLabel}>{roleLabel(row.role)}</Text>
+                        <Text style={s.farmRole}>{roleLabel(row.role)}</Text>
                       )}
                       {row.description && (
                         <Text style={s.description}>{row.description}</Text>

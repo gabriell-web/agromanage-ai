@@ -1,5 +1,14 @@
-import { useState } from 'react';
-import { Linking, Pressable, Text, View, StyleSheet } from 'react-native';
+import { profilePhoto } from './auth-api';
+import { pickPhoto } from './pick-photo';
+import { useEffect, useState } from 'react';
+import {
+  Image,
+  Linking,
+  Pressable,
+  Text,
+  View,
+  StyleSheet,
+} from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { Account } from './auth-api';
 import { s } from './farm-styles';
@@ -18,10 +27,65 @@ export function AccountMenu({
   account,
   edit,
   leave,
-  busy,
+  busy: leaving,
+  expired,
   error,
   close,
-}: AccountActions & { close: () => void }) {
+}: AccountActions & { close: () => void; expired: () => void }) {
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const busy = leaving || saving;
+  useEffect(() => {
+    let active = true;
+    profilePhoto()
+      .then((result) => {
+        if (!active) return;
+        if (!result) return expired();
+        setPhoto(result.photo);
+      })
+      .catch(() => {
+        if (active) setPhotoError('Não foi possível carregar sua foto.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [expired]);
+  async function choose() {
+    setPhotoError('');
+    try {
+      const selected = await pickPhoto();
+      if (selected) setDraft(selected);
+    } catch {
+      setPhotoError(
+        'Não foi possível abrir a imagem. Tente uma foto JPG ou PNG.',
+      );
+    }
+  }
+  async function confirm() {
+    if (draft === undefined || saving) return;
+    setSaving(true);
+    setPhotoError('');
+    try {
+      const result = await profilePhoto(draft);
+      if (!result) return expired();
+      setPhoto(result.photo);
+      setDraft(undefined);
+    } catch {
+      setPhotoError(
+        'Não foi possível salvar. Confira a conexão e tente novamente.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  const avatar = draft ?? photo;
+  const label = photo ? 'Trocar foto' : 'Adicionar foto';
   const [help, setHelp] = useState(false);
   const [failed, setFailed] = useState(false);
   async function contact() {
@@ -114,9 +178,28 @@ export function AccountMenu({
       ) : (
         <>
           <View style={m.profile}>
-            <View style={m.avatar}>
-              <Feather name="user" size={22} color="#096342" />
-            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              disabled={loading || busy || draft !== undefined}
+              style={m.avatar}
+              onPress={choose}
+            >
+              {avatar ? (
+                <Image
+                  source={{ uri: 'data:image/jpeg;base64,' + avatar }}
+                  accessibilityLabel="Foto de perfil"
+                  style={m.photo}
+                />
+              ) : (
+                <Feather name="user" size={28} color="#096342" />
+              )}
+              {draft === undefined && (
+                <View style={m.camera}>
+                  <Feather name="camera" size={13} color="white" />
+                </View>
+              )}
+            </Pressable>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={s.name}>{account.name}</Text>
               <Text selectable style={s.description}>
@@ -124,9 +207,81 @@ export function AccountMenu({
               </Text>
             </View>
           </View>
+          {photoError !== '' && (
+            <Text style={s.error} accessibilityRole="alert">
+              {photoError}
+            </Text>
+          )}
+          {draft === undefined ? (
+            <View style={m.options}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy || loading}
+                onPress={choose}
+                style={s.back}
+              >
+                <Text style={s.backLabel}>
+                  {loading ? 'Carregando foto…' : label}
+                </Text>
+              </Pressable>
+              {photo && (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    setPhotoError('');
+                    setDraft(null);
+                  }}
+                  style={s.back}
+                >
+                  <Text style={[s.backLabel, { color: '#993928' }]}>
+                    Remover foto
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            <View style={{ marginBottom: 12 }}>
+              {draft === null && (
+                <Text style={s.note}>Remover sua foto de perfil?</Text>
+              )}
+              <View style={m.options}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={confirm}
+                  style={s.back}
+                >
+                  <Text
+                    style={[
+                      s.backLabel,
+                      draft === null && { color: '#993928' },
+                    ]}
+                  >
+                    {saving
+                      ? 'Salvando…'
+                      : draft === null
+                        ? 'Confirmar remoção'
+                        : 'Salvar foto'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => {
+                    setDraft(undefined);
+                    setPhotoError('');
+                  }}
+                  style={s.back}
+                >
+                  <Text style={s.note}>Cancelar</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
           {action('edit-2', 'Editar nome', edit)}
           {action('help-circle', 'Ajuda e suporte', () => setHelp(true))}
-          {action('log-out', busy ? 'Saindo…' : 'Sair da conta', leave)}
+          {action('log-out', leaving ? 'Saindo…' : 'Sair da conta', leave)}
           {error && (
             <Text accessibilityRole="alert" style={s.error}>
               {error}
@@ -150,12 +305,32 @@ const m = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 24,
+    marginBottom: 6,
   },
+  options: {
+    flexDirection: 'row',
+    gap: 20,
+    flexWrap: 'wrap',
+    marginBottom: 10,
+  },
+  camera: {
+    position: 'absolute',
+    bottom: -1,
+    right: -1,
+    borderRadius: 14,
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#096342',
+    borderColor: 'white',
+    borderWidth: 2,
+  },
+  photo: { width: 68, height: 68, borderRadius: 34 },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     backgroundColor: '#e8f4ed',
     alignItems: 'center',
     justifyContent: 'center',
