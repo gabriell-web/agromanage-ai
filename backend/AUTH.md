@@ -78,7 +78,7 @@ Farm.ownerId continua identificando o responsável. FarmMember usa o par farmId 
 
 GET /auth/farms lista as roças próprias e as compartilhadas com vínculo ativo, indicando role (owner, reader ou contributor) sem expor identificadores de outras contas. POST /auth/farms retorna owner e usa a conta da sessão. GET /auth/farms/:farmId/movements entrega aos membros apenas os valores atuais de lançamentos ativos, com history vazio e sem version. O responsável mantém o histórico das correções.
 
-Nesta etapa reader e contributor só consultam. A criação de lançamentos por colaboradores continua pendente. Apenas o responsável pode criar, corrigir ou excluir lançamentos. Operações sem vínculo ou fora da permissão respondem 404.
+Aplique 008_movement_authors antes de iniciar a API. O responsável e o colaborador ativo podem registrar receitas e despesas. A listagem inclui canCreate igual a true para o colaborador. O leitor só consulta. Apenas o responsável corrige ou exclui. A criação verifica o vínculo com bloqueio FOR SHARE na transação. A sessão determina a autoria de lançamentos e revisões. authorName e changedBy mostram o nome atual do perfil ou null quando indisponível. Registros anteriores continuam sem autor atribuído. Operações sem vínculo ou fora da permissão respondem 404.
 
 ## Convites por e-mail
 
@@ -104,3 +104,7 @@ GRANT UPDATE ("role", "joinedAt", "revokedAt") ON TABLE public."FarmMember" TO a
 GET /auth/photo retorna photo com uma miniatura JPEG em base64 ou null. POST /auth/photo recebe o mesmo campo, com null para remover. A conta vem da sessão. Os dois endpoints usam Cache-Control no-store. A imagem de entrada tem limite de 90.000 caracteres base64 e 262.144 pixels. Sharp reprocessa a miniatura para 224 × 224 sem copiar os metadados.
 
 O servidor local grava um arquivo por conta em ~/.agromanage/photos, fora da pasta pública e do repositório. Para uma implantação, prever armazenamento persistente privado, backup e remoção junto com a conta.
+
+## Reenvio de lançamentos
+
+POST /auth/farms/:farmId/movements aceita requestId UUID v4 gerado uma vez por novo formulário. O servidor deriva a chave do lançamento a partir de roça, conta autenticada e requestId. A chave primária e a inserção com skipDuplicates evitam duplicação mesmo em solicitações simultâneas. A autorização é verificada em cada tentativa. Um reenvio com os mesmos campos originais retorna o estado atual do lançamento com 201. Dados divergentes ou lançamento excluído retornam 409. Clientes antigos que omitem requestId não contam com a proteção.

@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Test } from '@nestjs/testing';
 import { vi } from 'vitest';
 import request from 'supertest';
@@ -55,6 +56,8 @@ describe('Farms by account', () => {
   const findEntry = vi.fn();
   const addRevision = vi.fn();
   const saveEntry = vi.fn();
+  const checkWriter = vi.fn();
+  const insertOnce = vi.fn();
   const readEntries = vi.fn();
   let app: INestApplication<App>;
   let first: string;
@@ -63,8 +66,15 @@ describe('Farms by account', () => {
   beforeAll(async () => {
     const passwordHash = await new PasswordHasher().hash(password);
     const module = await Test.createTestingModule({ imports: [AuthModule] })
+      // This suite exercises authorization independently of the shared IP request quota.
+      .overrideGuard(ThrottlerGuard)
+      .useValue({ canActivate: () => true })
       .overrideProvider(PrismaService)
       .useValue({
+        $transaction<T>(work: (tx: unknown) => Promise<T>) {
+          return work(this);
+        },
+        $queryRaw: checkWriter,
         user: {
           findUnique: ({ where }: { where: { email: string } }) => ({
             ...accounts.find((u) => u.email === where.email),
@@ -75,6 +85,7 @@ describe('Farms by account', () => {
         },
         movement: {
           create: saveEntry,
+          createMany: insertOnce,
           findMany: readEntries,
           findFirst: findEntry,
         },
@@ -143,6 +154,8 @@ describe('Farms by account', () => {
   beforeEach(() => {
     rows.length = 0;
     shared = false;
+    checkWriter.mockReset().mockResolvedValue([]);
+    insertOnce.mockReset();
     findEntry.mockReset().mockResolvedValue({ ...stored, revisions: [] });
     addRevision.mockReset();
     saveEntry.mockReset().mockResolvedValue(stored);
@@ -228,7 +241,13 @@ describe('Farms by account', () => {
   });
   it('preserves earlier values and returns the same history on reload', async () => {
     const changedAt = new Date('2026-12-01T10:00:00Z');
-    const revision = { ...stored, version: 1, amountCents: 25500n, changedAt };
+    const revision = {
+      ...stored,
+      author: { name: 'Ana' },
+      version: 1,
+      amountCents: 25500n,
+      changedAt,
+    };
     addRevision.mockResolvedValueOnce(revision);
     const saved = await correct().set('Cookie', first).send(change).expect(201);
     expect(saved.body).toEqual({
@@ -236,8 +255,14 @@ describe('Farms by account', () => {
       id: 'm',
       description: null,
       version: 1,
+      authorName: null,
       history: [
-        { ...sample, description: null, changedAt: changedAt.toISOString() },
+        {
+          ...sample,
+          description: null,
+          changedBy: 'Ana',
+          changedAt: changedAt.toISOString(),
+        },
       ],
     });
     readEntries.mockResolvedValueOnce([{ ...stored, revisions: [revision] }]);
@@ -260,7 +285,7 @@ describe('Farms by account', () => {
     addRevision.mockRejectedValueOnce({ code: 'P2002' });
     await correct().set('Cookie', first).send(change).expect(409);
   });
-  it('requires an authenticated owner to read or write movements', async () => {
+  it('requires authentication and farm access to read or write movements', async () => {
     await getEntries().expect(401);
     await postEntry().send(sample).expect(401);
     await getEntries().set('Cookie', second).expect(404);
@@ -284,12 +309,60 @@ describe('Farms by account', () => {
     }
     expect(saveEntry).not.toHaveBeenCalled();
   });
+  it('binds creation to a contributor session and rejects a forged author or a lost permission', async () => {
+    await postEntry()
+      .set('Cookie', second)
+      .send({ ...sample, authorId: 'a' })
+      .expect(400);
+    checkWriter.mockResolvedValueOnce([{ userId: 'b' }]);
+    saveEntry.mockResolvedValueOnce({ ...stored, author: { name: 'Bruno' } });
+    const result = await postEntry()
+      .set('Cookie', second)
+      .send(sample)
+      .expect(201);
+    expect(result.body.authorName).toBe('Bruno');
+    expect(result.body.version).toBeUndefined();
+    expect(checkWriter).toHaveBeenCalledWith(expect.anything(), 'farm-a', 'b');
+    expect(saveEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ author: { connect: { id: 'b' } } }),
+      }),
+    );
+    await postEntry().set('Cookie', second).send(sample).expect(404);
+    expect(saveEntry).toHaveBeenCalledTimes(1);
+  });
+  it('scopes retries to the author and farm and rejects changes or deleted entries', async () => {
+    const input = {
+      ...sample,
+      requestId: 'd44bb389-4de2-4d2b-94a0-18323e205721',
+    };
+    const send = (body: object) => postEntry().set('Cookie', first).send(body);
+    await send({ ...input, requestId: 'bad' }).expect(400);
+    await postEntry().set('Cookie', second).send(input).expect(404);
+    expect(insertOnce).not.toHaveBeenCalled();
+    await send(input).expect(201);
+    await send(input).expect(201);
+    expect(insertOnce.mock.calls[0][0]).toEqual(insertOnce.mock.calls[1][0]);
+    expect(insertOnce).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skipDuplicates: true,
+        data: [expect.objectContaining({ farmId: 'farm-a', authorId: 'a' })],
+      }),
+    );
+    await send({ ...input, amountCents: 100 }).expect(409);
+    findEntry.mockResolvedValueOnce({
+      ...stored,
+      revisions: [{ ...stored, deleted: true }],
+    });
+    await send(input).expect(409);
+  });
   it('retains cents and calendar date and restricts queries to the selected farm', async () => {
     const expected = {
       ...sample,
       id: 'm',
       description: null,
       version: 0,
+      authorName: null,
       history: [],
     };
     await postEntry().set('Cookie', first).send(sample).expect(201, expected);
@@ -341,6 +414,7 @@ describe('Farms by account', () => {
           amountCents: 13500,
           id: 'm',
           description: null,
+          authorName: null,
           history: [],
         },
       ]);

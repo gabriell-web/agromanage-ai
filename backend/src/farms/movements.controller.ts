@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CurrentUser } from '@nestjs/authentication';
 import {
   BadRequestException,
@@ -31,7 +32,9 @@ const inputSchema = z.strictObject({
   description: z.string().trim().max(100).optional(),
   date: z.iso.date().refine((date) => !date.startsWith('0000')),
 });
+const creation = inputSchema.extend({ requestId: z.uuidv4().optional() });
 const fields = {
+  author: { select: { name: true } },
   type: true,
   amountCents: true,
   date: true,
@@ -55,6 +58,7 @@ const correction = inputSchema.extend({
 const stale = 'Lançamento alterado. Reabra a roça antes de corrigir.';
 
 type Values = {
+  author: { name: string | null } | null;
   type: 'receita' | 'despesa';
   amountCents: bigint;
   date: Date;
@@ -79,10 +83,12 @@ function serialize(row: Values & { id: string; revisions?: Revision[] }) {
     .map((revision, i) => ({
       ...values(i === 0 ? row : revisions[i - 1]),
       changedAt: revision.changedAt.toISOString(),
+      changedBy: revision.author?.name ?? null,
     }))
     .reverse();
   return {
     id: row.id,
+    authorName: row.author?.name ?? null,
     ...values(latest ?? row),
     version: latest?.version ?? 0,
     history,
@@ -93,14 +99,6 @@ function serialize(row: Values & { id: string; revisions?: Revision[] }) {
 @UseGuards(ThrottlerGuard)
 export class MovementsController {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
-
-  private async checkOwner(id: string, ownerId: string) {
-    const farm = await this.prisma.farm.findFirst({
-      where: { id, ownerId },
-      select: { id: true },
-    });
-    if (!farm) throw new NotFoundException('Roça não encontrada.');
-  }
 
   @Get()
   @Header('Cache-Control', 'no-store')
@@ -124,6 +122,7 @@ export class MovementsController {
           ? serialize(row)
           : {
               id: row.id,
+              authorName: row.author?.name ?? null,
               ...values(row.revisions.at(-1) ?? row),
               history: [],
             },
@@ -192,6 +191,7 @@ export class MovementsController {
       const next = await this.prisma.movementRevision.create({
         data: {
           movement: { connect: where },
+          author: { connect: { id: account.id } },
           version: version + 1,
           deleted: !change,
           type,
@@ -226,22 +226,92 @@ export class MovementsController {
     @Param('farmId') farmId: string,
     @Body() body: unknown,
   ) {
-    const result = inputSchema.safeParse(body);
+    const result = creation.safeParse(body);
     if (!result.success)
       throw new BadRequestException('Confira o valor, a categoria e a data.');
-    await this.checkOwner(farmId, account.id);
-    const { type, date, amountCents, category, description } = result.data;
-    const saved = await this.prisma.movement.create({
-      data: {
-        farm: { connect: { id: farmId, ownerId: account.id } },
+    const { type, date, amountCents, category, description, requestId } =
+      result.data;
+    return this.prisma.$transaction(async (tx) => {
+      const farm = await tx.farm.findFirst({
+        where: { id: farmId, ownerId: account.id },
+        select: { id: true },
+      });
+      if (!farm) {
+        // A mudança de função ou revogação aguarda o fim desta gravação.
+        const active = await tx.$queryRaw<{ userId: string }[]>`
+          SELECT "userId" FROM "FarmMember"
+          WHERE "farmId"=${farmId} AND "userId"=${account.id}
+            AND "role"='contributor' AND "revokedAt" IS NULL FOR SHARE`;
+        if (!active.length)
+          throw new NotFoundException('Roça indisponível para lançamento.');
+      }
+      const entry = {
         type,
         category,
         description: description || null,
         amountCents: BigInt(amountCents),
         date: new Date(date + 'T00:00:00.000Z'),
-      },
-      select,
+      };
+      if (requestId) {
+        // A chave primária resolve inclusive envios concorrentes da mesma operação.
+        const id =
+          'm_' +
+          createHash('sha256')
+            .update(
+              JSON.stringify([farmId, account.id, requestId.toLowerCase()]),
+            )
+            .digest('base64url');
+        await tx.movement.createMany({
+          data: [{ id, farmId, authorId: account.id, ...entry }],
+          skipDuplicates: true,
+        });
+        const original = await tx.movement.findFirst({
+          where: { id, farmId, authorId: account.id },
+          select: withHistory,
+        });
+        if (
+          !original ||
+          original.revisions.at(-1)?.deleted ||
+          original.type !== entry.type ||
+          original.amountCents !== entry.amountCents ||
+          original.date.getTime() !== entry.date.getTime() ||
+          original.category !== entry.category ||
+          original.description !== entry.description
+        ) {
+          throw new ConflictException(
+            'Confira a lista antes de registrar outro lançamento.',
+          );
+        }
+        return farm
+          ? serialize(original)
+          : {
+              id: original.id,
+              authorName: original.author?.name ?? null,
+              ...values(original.revisions.at(-1) ?? original),
+              history: [],
+            };
+      }
+      // Compatibilidade com versões anteriores do aplicativo.
+      const saved = await tx.movement.create({
+        data: {
+          farm: {
+            connect: farm
+              ? { id: farmId, ownerId: account.id }
+              : { id: farmId },
+          },
+          author: { connect: { id: account.id } },
+          ...entry,
+        },
+        select,
+      });
+      return farm
+        ? serialize(saved)
+        : {
+            id: saved.id,
+            authorName: saved.author?.name ?? null,
+            ...values(saved),
+            history: [],
+          };
     });
-    return serialize(saved);
   }
 }

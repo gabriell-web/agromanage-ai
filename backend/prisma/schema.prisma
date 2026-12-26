@@ -11,17 +11,20 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
 model User {
-  id              String    @id @default(uuid())
-  email           String    @unique
+  id              String             @id @default(uuid())
+  email           String             @unique
   passwordHash    String
   name            String?
   emailVerifiedAt DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
   farms           Farm[]
   memberships     FarmMember[]
   invitationsSent FarmInvitation[]
+  movements       Movement[]
+  revisions       MovementRevision[]
 }
 
 model Farm {
@@ -34,9 +37,9 @@ model Farm {
   description  String?  @db.VarChar(100)
   createdAt    DateTime @default(now())
 
-  movements    Movement[]
-  members      FarmMember[]
-  invitations  FarmInvitation[]
+  movements   Movement[]
+  members     FarmMember[]
+  invitations FarmInvitation[]
 
   @@index([ownerId, createdAt])
 }
@@ -91,6 +94,8 @@ enum MovementType {
 }
 
 model Movement {
+  authorId    String?
+  author      User?        @relation(fields: [authorId], references: [id], onDelete: Restrict)
   id          String       @id @default(uuid())
   farmId      String
   farm        Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
@@ -101,12 +106,14 @@ model Movement {
   description String?      @db.VarChar(100)
   createdAt   DateTime     @default(now())
 
-  revisions   MovementRevision[]
+  revisions MovementRevision[]
 
   @@index([farmId, date, createdAt])
 }
 
 model MovementRevision {
+  authorId    String?
+  author      User?        @relation(fields: [authorId], references: [id], onDelete: Restrict)
   movementId  String
   movement    Movement     @relation(fields: [movementId], references: [id], onDelete: Restrict)
   version     Int

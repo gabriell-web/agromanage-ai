@@ -60,7 +60,15 @@ export class FarmsController {
     });
     return farms.flatMap(({ ownerId, members, ...farm }) => {
       const role = ownerId === account.id ? 'owner' : members[0]?.role;
-      return role ? [{ ...farm, role }] : [];
+      return role
+        ? [
+            {
+              ...farm,
+              role,
+              ...(role === 'contributor' ? { canCreate: true } : {}),
+            },
+          ]
+        : [];
     });
   }
 
