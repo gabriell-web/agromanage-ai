@@ -98,3 +98,9 @@ GRANT UPDATE ("role", "joinedAt", "revokedAt") ON TABLE public."FarmMember" TO a
 - GET /auth/farms/:farmId/access é exclusivo do responsável. Retorna participants (responsável e vínculos ativos, com nome, e-mail e função) e invitations (convites pendentes válidos) na mesma transação.
 - POST /auth/farms/:farmId/access recebe userId, joinedAt e currentRole do participante exibido e action (reader, contributor ou revoke). O responsável só pode alterar outro participante ativo daquela roça. A data de entrada e a função atual devem coincidir para evitar aplicar uma confirmação antiga a outro vínculo. A remoção grava revokedAt sem apagar lançamentos ou versões. Um novo acesso requer novo convite e aceite.
 - A interface de convites está integrada à prévia local. Para testes sem envio real, substitua VerificationMail no módulo de testes. Não convide usuários reais nesta etapa de desenvolvimento.
+
+## Foto de perfil local
+
+GET /auth/photo retorna photo com uma miniatura JPEG em base64 ou null. POST /auth/photo recebe o mesmo campo, com null para remover. A conta vem da sessão. Os dois endpoints usam Cache-Control no-store. A imagem de entrada tem limite de 90.000 caracteres base64 e 262.144 pixels. Sharp reprocessa a miniatura para 224 × 224 sem copiar os metadados.
+
+O servidor local grava um arquivo por conta em ~/.agromanage/photos, fora da pasta pública e do repositório. Para uma implantação, prever armazenamento persistente privado, backup e remoção junto com a conta.

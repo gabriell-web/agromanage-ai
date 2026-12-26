@@ -1,3 +1,8 @@
+import { PHOTO_DIR } from '../src/auth/photo.controller.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import sharp from 'sharp';
 import type { INestApplication } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { Test } from '@nestjs/testing';
@@ -24,8 +29,12 @@ describe('Browser session', () => {
       .set('Origin', origin)
       .send({ email, password: pass });
 
+  let photos: string;
   beforeAll(async () => {
+    photos = await mkdtemp(join(tmpdir(), 'agro-photos-'));
     const module = await Test.createTestingModule({ imports: [AuthModule] })
+      .overrideProvider(PHOTO_DIR)
+      .useValue(photos)
       .overrideProvider(PrismaService)
       .useValue({ user: { findUnique, findFirst, update } })
       .compile();
@@ -36,6 +45,7 @@ describe('Browser session', () => {
   });
   afterAll(async () => {
     await app.close();
+    await rm(photos, { recursive: true, force: true });
   });
   beforeEach(() => {
     findUnique.mockResolvedValue({
@@ -47,6 +57,42 @@ describe('Browser session', () => {
     update.mockReset();
   });
 
+  it('stores a private thumbnail, rejects invalid changes and removes it', async () => {
+    const url = '/auth/photo';
+    const server = app.getHttpServer();
+    await request(server).get(url).expect(401);
+    const session = (await login().expect(200)).headers['set-cookie'][0].split(
+      ';',
+    )[0] as string;
+    const save = (body: object) =>
+      request(server)
+        .post(url)
+        .set('Origin', origin)
+        .set('Cookie', session)
+        .send(body);
+    const read = () => request(server).get(url).set('Cookie', session);
+    const photo = (
+      await sharp({
+        create: { width: 80, height: 120, channels: 3, background: 'green' },
+      })
+        .jpeg()
+        .toBuffer()
+    ).toString('base64');
+    await save({ photo, id: 'other' }).expect(400);
+    const result = await save({ photo }).expect(200);
+    const image = await sharp(
+      Buffer.from(result.body.photo, 'base64'),
+    ).metadata();
+    expect([image.width, image.height, image.format]).toEqual([
+      224,
+      224,
+      'jpeg',
+    ]);
+    await save({ photo: '/9j/AAAA' }).expect(400);
+    await read().expect('Cache-Control', 'no-store').expect(200, result.body);
+    await save({ photo: null }).expect(200, { photo: null });
+    await read().expect(200, { photo: null });
+  });
   it('does not distinguish a wrong password from an unknown email', async () => {
     const wrong = await login('incorrect').expect(401);
     findUnique.mockResolvedValueOnce(null);
