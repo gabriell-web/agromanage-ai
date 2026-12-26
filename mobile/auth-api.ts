@@ -60,7 +60,11 @@ async function request(
       redirect: 'error',
       signal: controller.signal,
     }).catch(() => {
-      throw new Error(unavailable);
+      throw new Error(
+        route === 'movements' && data && !correctionId
+          ? 'Não foi possível confirmar. Tente salvar novamente neste formulário ou confira o resumo.'
+          : unavailable,
+      );
     });
     if (
       result.status === 401 &&
@@ -107,6 +111,10 @@ async function request(
       );
     if (correctionId && result.status === 400)
       throw new Error('Confira os dados e altere pelo menos um campo.');
+    if (route === 'movements' && !correctionId && result.status === 409)
+      throw new Error(
+        'Este envio já foi registrado ou excluído. Volte ao resumo e confira a lista antes de lançar novamente.',
+      );
     if (route === 'movements' && result.status === 404)
       throw new Error('Roça indisponível. Volte à lista de roças.');
     if (route === 'movements' && result.status === 400)
@@ -214,6 +222,7 @@ export type FarmInput = {
 };
 export type Farm = Omit<FarmInput, 'description'> & {
   role: 'owner' | InviteRole;
+  canCreate?: boolean;
   id: string;
   description: string | null;
 };
@@ -307,16 +316,20 @@ export type MovementInput = {
 export type Movement = Omit<MovementInput, 'description'> & {
   id: string;
   description: string | null;
-  version: number;
+  version?: number;
+  authorName?: string | null;
   history: Array<
     Omit<MovementInput, 'description'> & {
       description: string | null;
       changedAt: string;
+      changedBy?: string | null;
     }
   >;
 };
 
 export async function deleteMovement(farmId: string, row: Movement) {
+  if (row.version === undefined)
+    throw new Error('Apenas o responsável pode alterar lançamentos.');
   const response = await request(
     'movements',
     { version: row.version },
@@ -336,6 +349,8 @@ export async function correctMovement(
   row: Movement,
   data: MovementInput,
 ): Promise<Movement | null> {
+  if (row.version === undefined)
+    throw new Error('Apenas o responsável pode alterar lançamentos.');
   const response = await request(
     'movements',
     { ...data, version: row.version },
@@ -360,8 +375,9 @@ export async function listMovements(
 export async function addMovement(
   farmId: string,
   data: MovementInput,
+  requestId: string,
 ): Promise<Movement | null> {
-  const response = await request('movements', data, farmId);
+  const response = await request('movements', { ...data, requestId }, farmId);
   if (response.status === 401) return null;
   return response.json();
 }

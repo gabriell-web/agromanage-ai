@@ -219,7 +219,7 @@ export function Invitations({
                 ? 'Esta pessoa perderá o acesso a esta roça. Os lançamentos e o histórico serão preservados. Para voltar, ela precisará aceitar outro convite.'
                 : change === 'reader'
                   ? 'Como Leitor, poderá apenas consultar os lançamentos e os resultados desta roça.'
-                  : 'Como Colaborador, poderá registrar receitas e despesas quando a função de lançamento for liberada. Por enquanto, terá acesso de consulta.'}
+                  : 'Como colaborador, você pode consultar a roça e registrar receitas e despesas.'}
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -382,7 +382,7 @@ export function Invitations({
             </Text>
             {role === 'contributor' && (
               <Text style={s.note}>
-                Por enquanto, o colaborador só poderá consultar.
+                Só o responsável pode corrigir e excluir lançamentos.
               </Text>
             )}
             {rows.some((item) => 'email' in item && item.email === address) && (
@@ -436,7 +436,7 @@ export function Invitations({
                   <Text style={s.description}>
                     {value === 'reader'
                       ? 'Consulta lançamentos e filtra resultados.'
-                      : 'Consulta agora. O registro de receitas e despesas será liberado em outra etapa.'}
+                      : 'Consulta a roça e registra receitas e despesas.'}
                   </Text>
                 </View>
               </Pressable>
@@ -505,7 +505,7 @@ export function Invitations({
                   <Text style={s.note}>
                     Você poderá consultar todos os lançamentos desta roça.
                     {row.role === 'contributor'
-                      ? ' Os lançamentos por colaboradores ainda não estão liberados.'
+                      ? ' Pode registrar receitas e despesas.'
                       : ''}
                   </Text>
                   {button(

@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { uuid } from 'expo';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import {
   addMovement,
@@ -79,23 +87,51 @@ export function Movements({
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [focus, setFocus] = useState('');
+  const canCreate =
+    farm.role === 'owner' ||
+    (farm.role === 'contributor' && farm.canCreate === true);
   useEffect(() => {
-    let active = true;
-    listMovements(farm.id)
-      .then((items) => {
+    if (kind || busy) return;
+    let active = true,
+      loading = false;
+    async function load() {
+      if (!active || loading) return;
+      loading = true;
+      try {
+        const items = await listMovements(farm.id);
         if (!active) return;
         if (!items) expired();
-        else setRows(items);
-      })
-      .catch(() => {
-        if (active) setError('Não foi possível carregar os lançamentos.');
-      });
+        else {
+          setRows(items);
+          setError('');
+        }
+      } catch {
+        if (active) {
+          setRows(null);
+          setError('Não foi possível carregar os lançamentos.');
+        }
+      } finally {
+        loading = false;
+      }
+    }
+    void load();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void load();
+    }, 30000);
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void load();
+    });
     return () => {
       active = false;
+      clearInterval(interval);
+      listener.remove();
     };
-  }, [farm.id, expired, retry]);
+  }, [farm.id, expired, retry, kind, busy]);
 
+  // A mesma tentativa pode ser reenviada até o usuário sair do formulário.
+  const requestId = useRef<string | null>(null);
   function open(type: Kind | null, row: Movement | null = null) {
+    requestId.current = null;
     setConfirming(false);
     setEditing(row);
     setError('');
@@ -131,6 +167,8 @@ export function Movements({
 
   async function save() {
     if (!kind || busy) return;
+    if (!canCreate)
+      return setError('Seu acesso mudou. Você só pode consultar esta roça.');
     const amountCents = parseCents(amount);
     const day = isoDate(date);
     if (!amountCents)
@@ -150,7 +188,7 @@ export function Movements({
       };
       const saved = editing
         ? await correctMovement(farm.id, editing, input)
-        : await addMovement(farm.id, input);
+        : await addMovement(farm.id, input, (requestId.current ??= uuid.v4()));
       if (!saved) {
         expired();
         return;
@@ -345,15 +383,17 @@ export function Movements({
           <Pressable
             accessibilityRole="button"
             style={s.action}
-            disabled={busy}
+            disabled={busy || !canCreate}
             onPress={save}
           >
             <Text style={s.actionLabel}>
-              {busy
-                ? 'Salvando…'
-                : editing
-                  ? 'Salvar correção'
-                  : 'Salvar ' + kind}
+              {!canCreate
+                ? 'Somente consulta'
+                : busy
+                  ? 'Salvando…'
+                  : editing
+                    ? 'Salvar correção'
+                    : 'Salvar ' + kind}
             </Text>
           </Pressable>
           {editing && (
@@ -415,7 +455,9 @@ export function Movements({
           ) : (
             <Text style={[s.note, { marginBottom: 14 }]}>
               {farm.role === 'contributor'
-                ? 'Colaborador · Lançamentos ainda não liberados'
+                ? canCreate
+                  ? 'Colaborador · Pode registrar receitas e despesas'
+                  : 'Colaborador · Somente consulta'
                 : 'Leitor · Somente consulta'}
             </Text>
           )}
@@ -450,7 +492,7 @@ export function Movements({
               </View>
             ))}
           </View>
-          {farm.role === 'owner' && (
+          {canCreate && (
             <View style={t.actions}>
               {(['receita', 'despesa'] as const).map((type) => (
                 <Pressable
@@ -479,7 +521,20 @@ export function Movements({
               ))}
             </View>
           )}
-          <Text style={[s.name, { marginBottom: 12 }]}>Lançamentos</Text>
+          <View style={[t.line, { marginBottom: 12 }]}>
+            <Text style={s.name}>Lançamentos</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Atualizar lançamentos"
+              hitSlop={8}
+              onPress={() => {
+                setRows(null);
+                setRetry((n) => n + 1);
+              }}
+            >
+              <Text style={s.backLabel}>Atualizar</Text>
+            </Pressable>
+          </View>
           {filtered.length === 0 && (
             <Text style={s.note}>
               {rows.length
@@ -496,6 +551,11 @@ export function Movements({
                     {row.date.split('-').reverse().join('/')}
                     {row.description ? ' · ' + row.category : ''}
                   </Text>
+                  {row.authorName && (
+                    <Text style={s.description}>
+                      Registrado por {row.authorName}
+                    </Text>
+                  )}
                 </View>
                 <Text
                   style={[
@@ -539,7 +599,7 @@ export function Movements({
               {expandedId === row.id &&
                 row.history.map((old, index) => (
                   <View
-                    key={row.version - index}
+                    key={(row.version ?? 0) - index}
                     style={{
                       padding: 12,
                       backgroundColor: '#f2f6f3',
@@ -547,6 +607,11 @@ export function Movements({
                       gap: 4,
                     }}
                   >
+                    {old.changedBy && (
+                      <Text style={s.description}>
+                        Correção por {old.changedBy}
+                      </Text>
+                    )}
                     <Text style={s.description}>
                       Antes da correção de{' '}
                       {new Date(old.changedAt).toLocaleString('pt-BR', {
