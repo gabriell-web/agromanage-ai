@@ -43,6 +43,10 @@ Na outra conta, entre com o e-mail confirmado do convite. Em **Minhas roças →
 
 Os dois perfis convidados podem consultar os lançamentos ativos e filtrar o resultado. O colaborador também pode registrar receitas e despesas quando a API retorna canCreate. Só o responsável pode corrigir e excluir. O resumo mostra o nome atual de quem registrou cada lançamento quando disponível. Atualiza ao abrir, voltar ao app e a cada 30 segundos com o resumo ativo. Use **Atualizar** para antecipar a consulta. Para testar sem enviar mensagens, use uma API isolada com VerificationMail substituído por uma simulação.
 
+## Simular partilha
+
+Abra uma roça, selecione o período e toque em **Partilha da roça** e depois em **Simular partilha**. Informe nomes ou apelidos distintos e percentuais de 0 a 100 com até duas casas decimais. A soma deve ser 100%. **Calcular partilha** distribui o saldo positivo em centavos, com sobras pelas maiores frações e desempate pela ordem da lista. O cálculo acompanha o saldo exibido. Qualquer perfil com acesso pode simular. O rascunho é privado. Só o responsável pode tocar em **Salvar partilha** para compartilhar nomes e percentuais com todos os membros ativos da roça. A regra mais recente vale para qualquer período consultado. Os demais perfis podem simular outros percentuais localmente. A partilha não cria pagamentos nem altera permissões ou lançamentos. Requer API com migração 009_farm_split. Teste com `node --test test/*.test.mjs`.
+
 ## Se a conexão cair ao salvar
 
 Para uma nova receita ou despesa, toque em salvar novamente no mesmo formulário sem mudar os dados. A API atual reconhece o reenvio. Sair do formulário, recarregar o app ou começar outro lançamento descarta a identificação da tentativa. Nesses casos, confira o resumo antes de lançar de novo.

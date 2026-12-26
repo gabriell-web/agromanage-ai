@@ -18,12 +18,13 @@ async function request(
     | 'me'
     | 'profile'
     | 'photo'
+    | 'split'
     | 'farms'
     | 'access'
     | 'invitations'
     | Decision
     | 'movements',
-  data?: Record<string, string | number | null>,
+  data?: Record<string, string | number | null | SplitRule['shares']>,
   resourceId?: string,
   correctionId?: string,
   action: 'corrections' | 'deletions' = 'corrections',
@@ -41,7 +42,8 @@ async function request(
     const id = encodeURIComponent(resourceId ?? '');
     const path = decision
       ? 'invitations/' + id + '/' + route
-      : (route === 'invitations' || route === 'access') && resourceId
+      : (route === 'invitations' || route === 'access' || route === 'split') &&
+          resourceId
         ? 'farms/' + id + '/' + route
         : route === 'movements'
           ? 'farms/' +
@@ -73,10 +75,20 @@ async function request(
         route === 'logout' ||
         route === 'profile' ||
         route === 'photo' ||
+        route === 'split' ||
         route === 'movements' ||
         route === 'farms')
     )
       return result;
+    if (route === 'split' && !result.ok) {
+      if (result.status === 409)
+        throw new SplitConflict(
+          'A partilha mudou. Reabra a versão salva antes de editar.',
+        );
+      if (result.status === 400)
+        throw new Error('Confira os nomes e a soma de 100%.');
+      throw new Error('Não foi possível acessar a partilha desta roça.');
+    }
     if (route === 'login' && result.status === 401)
       throw new Error('E-mail ou senha incorretos.');
     if (route === 'login' && result.status === 403)
@@ -134,6 +146,7 @@ async function request(
       me: 200,
       profile: 200,
       photo: 200,
+      split: data ? 201 : 200,
       farms: data ? 201 : 200,
       movements: data ? 201 : 200,
       access: 200,
@@ -180,6 +193,22 @@ export async function profilePhoto(
   return { photo: data.photo };
 }
 
+export type SplitRule = {
+  version: number;
+  shares: { name: string; share: number }[];
+};
+export class SplitConflict extends Error {}
+export async function farmSplit(
+  id: string,
+  data?: SplitRule,
+): Promise<SplitRule | null> {
+  const response = await request('split', data, id);
+  if (response.status === 401) return null;
+  const rule = await response.json();
+  if (!Array.isArray(rule?.shares) || !Number.isInteger(rule.version))
+    throw new Error('Partilha indisponível.');
+  return rule;
+}
 export type Account = { email: string; name: string | null };
 
 export async function currentAccount(): Promise<Account | null> {

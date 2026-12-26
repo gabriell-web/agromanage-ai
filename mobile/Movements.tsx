@@ -29,6 +29,7 @@ import {
   inPeriod,
   type Period,
 } from './money';
+import { SplitPanel } from './SplitPanel';
 import { PeriodFilter } from './PeriodFilter';
 import { s } from './farm-styles';
 
@@ -492,6 +493,13 @@ export function Movements({
               </View>
             ))}
           </View>
+          <SplitPanel
+            farm={farm}
+            expired={expired}
+            key={farm.id}
+            result={result}
+            money={money}
+          />
           {canCreate && (
             <View style={t.actions}>
               {(['receita', 'despesa'] as const).map((type) => (
