@@ -11,6 +11,8 @@ export type Attempt = { email: string; attemptId: string; retryAt: number };
 
 async function request(
   route:
+    | 'forgot-password'
+    | 'reset-password'
     | 'register'
     | 'verify-email'
     | 'login'
@@ -58,7 +60,12 @@ async function request(
       headers: data ? { 'Content-Type': 'application/json' } : {},
       body: JSON.stringify(data),
       credentials:
-        route === 'register' || route === 'verify-email' ? 'omit' : 'include',
+        route === 'register' ||
+        route === 'verify-email' ||
+        route === 'forgot-password' ||
+        route === 'reset-password'
+          ? 'omit'
+          : 'include',
       redirect: 'error',
       signal: controller.signal,
     }).catch(() => {
@@ -131,6 +138,12 @@ async function request(
       throw new Error('Roça indisponível. Volte à lista de roças.');
     if (route === 'movements' && result.status === 400)
       throw new Error('Confira o valor, a data e a categoria.');
+    if (route === 'forgot-password' && result.status === 400)
+      throw new Error('Informe um e-mail válido.');
+    if (route === 'reset-password' && result.status === 400)
+      throw new Error(
+        'Código inválido ou expirado. Confira o último e-mail ou peça um novo código.',
+      );
     if (result.status === 400)
       throw new Error(
         route !== 'verify-email'
@@ -141,6 +154,8 @@ async function request(
       throw new Error('Envio indisponível. Tente novamente mais tarde.');
     const expected = {
       register: 202,
+      'forgot-password': 202,
+      'reset-password': 204,
       'verify-email': 204,
       login: 200,
       me: 200,
@@ -161,6 +176,21 @@ async function request(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function requestRecovery(email: string): Promise<Attempt> {
+  const response = await request('forgot-password', { email });
+  const data = await response.json();
+  if (typeof data?.attemptId !== 'string' || !data.attemptId)
+    throw new Error('Não foi possível solicitar o código.');
+  return { email, attemptId: data.attemptId, retryAt: Date.now() + 60000 };
+}
+export async function resetPassword(
+  { email, attemptId }: Attempt,
+  code: string,
+  password: string,
+) {
+  await request('reset-password', { email, attemptId, code, password });
 }
 
 export async function registerAccount(

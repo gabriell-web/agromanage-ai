@@ -50,3 +50,7 @@ Abra uma roça, selecione o período e toque em **Partilha da roça** e depois e
 ## Se a conexão cair ao salvar
 
 Para uma nova receita ou despesa, toque em salvar novamente no mesmo formulário sem mudar os dados. A API atual reconhece o reenvio. Sair do formulário, recarregar o app ou começar outro lançamento descarta a identificação da tentativa. Nesses casos, confira o resumo antes de lançar de novo.
+
+## Esqueci minha senha
+
+Na tela de login, escolha **Esqueci minha senha** e informe o e-mail da conta. Mantenha a tela aberta enquanto consulta a caixa de entrada. Use o último código de recuperação em até dez minutos, escolha uma senha de 8 a 128 caracteres e confirme. Após a troca, entre novamente. Um novo código pode ser solicitado depois de um minuto. Os códigos de cadastro e de recuperação são independentes.

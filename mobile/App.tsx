@@ -26,6 +26,8 @@ import {
   logout,
   type Attempt,
   registerAccount,
+  requestRecovery,
+  resetPassword,
   saveName,
   verifyEmail,
 } from './auth-api';
@@ -78,6 +80,7 @@ export default function App() {
     };
   }, []);
 
+  const [recovering, setRecovering] = useState(false);
   const [register, setRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -353,6 +356,20 @@ export default function App() {
                 />
               )}
             </>
+          ) : recovering ? (
+            <RecoveryForm
+              initial={email}
+              back={(address, done) => {
+                setEmail(address);
+                setRecovering(false);
+                setFocus(null);
+                setFeedback(
+                  done
+                    ? { message: 'Senha redefinida. Entre com sua nova senha.' }
+                    : null,
+                );
+              }}
+            />
           ) : confirmed ? (
             <>
               <View style={s.badge}>
@@ -544,12 +561,28 @@ export default function App() {
                   <Text style={s.hint}>Use de 8 a 128 caracteres.</Text>
                 )
               )}
+              {!register && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={[s.switch, { alignSelf: 'flex-end' }]}
+                  disabled={busy}
+                  onPress={() => {
+                    setPassword('');
+                    setVisible(false);
+                    setFeedback(null);
+                    setRecovering(true);
+                  }}
+                >
+                  <Text style={s.link}>Esqueci minha senha</Text>
+                </Pressable>
+              )}
               <Pressable
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={checkForm}
                 style={({ pressed }) => [
                   s.submit,
+                  !register && { marginTop: 6 },
                   pressed && { backgroundColor: '#084530' },
                 ]}
               >
@@ -597,6 +630,246 @@ export default function App() {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+function RecoveryForm({
+  initial,
+  back,
+}: {
+  initial: string;
+  back: (email: string, done: boolean) => void;
+}) {
+  const [email, setEmail] = useState(initial);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [seconds, setSeconds] = useState(60);
+  const [visible, setVisible] = useState(false);
+  const [focus, setFocus] = useState('');
+  useEffect(() => {
+    if (!attempt) return;
+    const tick = () =>
+      setSeconds(Math.max(0, Math.ceil((attempt.retryAt - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [attempt]);
+  function clear() {
+    setCode('');
+    setPassword('');
+    setRepeat('');
+    setMessage('');
+    setVisible(false);
+    setFocus('');
+  }
+  async function send() {
+    if (busy) return;
+    const address = email.trim().toLowerCase();
+    if (address.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))
+      return setMessage('Informe um e-mail válido.');
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await requestRecovery(address);
+      clear();
+      setSeconds(60);
+      setAttempt(next);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Tente novamente.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save() {
+    if (!attempt || busy) return;
+    if (code.length !== 6)
+      return setMessage('Digite os seis números do código.');
+    const size = Array.from(password).length;
+    if (!password.trim() || size < 8 || size > 128)
+      return setMessage('Use uma senha de 8 a 128 caracteres.');
+    if (password !== repeat) return setMessage('As senhas não coincidem.');
+    setBusy(true);
+    setMessage('');
+    try {
+      await resetPassword(attempt, code, password);
+      back(attempt.email, true);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Tente novamente.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function input(
+    label: string,
+    value: string,
+    change: (text: string) => void,
+    kind: 'email' | 'code' | 'password',
+  ) {
+    return (
+      <>
+        <Text style={[s.label, { marginTop: 16 }]}>{label}</Text>
+        <View
+          style={[
+            s.field,
+            focus === label && s.focus,
+            kind === 'code' && { paddingLeft: 0 },
+          ]}
+        >
+          {kind !== 'code' && (
+            <Feather
+              name={kind === 'email' ? 'mail' : 'lock'}
+              size={18}
+              color="#688078"
+            />
+          )}
+          <TextInput
+            accessibilityLabel={label}
+            style={[s.input, kind === 'code' && s.code]}
+            value={value}
+            editable={!busy}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete={
+              kind === 'email'
+                ? 'email'
+                : kind === 'code'
+                  ? 'one-time-code'
+                  : 'new-password'
+            }
+            keyboardType={
+              kind === 'email'
+                ? 'email-address'
+                : kind === 'code'
+                  ? 'number-pad'
+                  : 'default'
+            }
+            secureTextEntry={kind === 'password' && !visible}
+            placeholder={
+              kind === 'code'
+                ? '000000'
+                : kind === 'email'
+                  ? 'seu@email.com'
+                  : ''
+            }
+            placeholderTextColor="#798982"
+            onFocus={() => setFocus(label)}
+            onBlur={() => setFocus('')}
+            onChangeText={(text) => {
+              change(
+                kind === 'code' ? text.replace(/\D/g, '').slice(0, 6) : text,
+              );
+              setMessage('');
+            }}
+            onSubmitEditing={
+              kind === 'email'
+                ? send
+                : label === 'Confirmar nova senha'
+                  ? save
+                  : undefined
+            }
+          />
+          {label === 'Nova senha' && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={visible ? 'Ocultar senhas' : 'Mostrar senhas'}
+              style={s.eye}
+              onPress={() => setVisible(!visible)}
+            >
+              <Feather
+                name={visible ? 'eye-off' : 'eye'}
+                size={19}
+                color="#566c64"
+              />
+            </Pressable>
+          )}
+        </View>
+      </>
+    );
+  }
+  return (
+    <>
+      <Text
+        accessibilityRole="header"
+        style={[s.heading, { marginBottom: 10 }]}
+      >
+        {attempt ? 'Crie uma nova senha' : 'Recuperar senha'}
+      </Text>
+      {attempt ? (
+        <>
+          <Text style={s.description}>
+            Se <Text style={s.address}>{attempt.email}</Text> estiver cadastrado
+            e confirmado, você receberá um código válido por 10 minutos.
+          </Text>
+          {input('Código de recuperação', code, setCode, 'code')}
+          {input('Nova senha', password, setPassword, 'password')}
+          <Text style={s.hint}>Use de 8 a 128 caracteres.</Text>
+          {input('Confirmar nova senha', repeat, setRepeat, 'password')}
+        </>
+      ) : (
+        <>
+          <Text style={s.description}>
+            Informe o e-mail da sua conta para receber um código de recuperação.
+          </Text>
+          {input('E-mail', email, setEmail, 'email')}
+        </>
+      )}
+      {!!message && (
+        <Text accessibilityRole="alert" style={s.error}>
+          {message}
+        </Text>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
+        style={s.submit}
+        onPress={attempt ? save : send}
+      >
+        <Text style={s.buttonLabel}>
+          {busy ? 'Aguarde…' : attempt ? 'Redefinir senha' : 'Enviar código'}
+        </Text>
+      </Pressable>
+      <View style={{ alignItems: 'center', marginTop: 10 }}>
+        {attempt && (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || seconds > 0}
+              style={s.switch}
+              onPress={send}
+            >
+              <Text style={seconds ? s.prompt : s.link}>
+                {seconds
+                  ? 'Novo código em ' + seconds + ' s'
+                  : 'Reenviar código'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              style={s.switch}
+              onPress={() => {
+                clear();
+                setAttempt(null);
+              }}
+            >
+              <Text style={s.link}>Alterar e-mail</Text>
+            </Pressable>
+          </>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={s.switch}
+          onPress={() => back(email, false)}
+        >
+          <Text style={s.link}>Voltar ao login</Text>
+        </Pressable>
+      </View>
+    </>
   );
 }
 
