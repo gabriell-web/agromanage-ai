@@ -112,3 +112,11 @@ Depois da migração 009_farm_split, conceda GRANT SELECT, INSERT ON TABLE publi
 ## Reenvio de lançamentos
 
 POST /auth/farms/:farmId/movements aceita requestId UUID v4 gerado uma vez por novo formulário. O servidor deriva a chave do lançamento a partir de roça, conta autenticada e requestId. A chave primária e a inserção com skipDuplicates evitam duplicação mesmo em solicitações simultâneas. A autorização é verificada em cada tentativa. Um reenvio com os mesmos campos originais retorna o estado atual do lançamento com 201. Dados divergentes ou lançamento excluído retornam 409. Clientes antigos que omitem requestId não contam com a proteção.
+
+## Recuperação de senha
+
+POST /auth/forgot-password recebe email. A resposta 202 com attemptId é igual para endereços válidos cadastrados ou desconhecidos. Só contas confirmadas recebem o código. O envio usa o SMTP existente em segundo plano. A resposta indica recebimento do pedido e não comprova entrega. Falhas de envio geram um aviso sem dados da conta.
+
+POST /auth/reset-password recebe email, attemptId, code e password. Um código de seis dígitos vale por dez minutos, com cinco tentativas e intervalo mínimo de um minuto para reenvio. O novo pedido substitui o anterior. Os códigos ficam na memória do processo, independentes do cadastro. Reiniciar a API invalida os pedidos. O hash anterior deve corresponder ao da conta no momento da atualização. A resposta 204 indica troca e revogação das sessões existentes. É preciso entrar de novo.
+
+Antes de escalar para múltiplas instâncias, planejar estado compartilhado de sessões e tentativas, fila de entrega e monitoramento. test/recovery.e2e-spec.ts usa envio simulado.

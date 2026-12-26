@@ -26,6 +26,10 @@ export class VerificationMail {
     return this.deliver(email, verificationMessage(code));
   }
 
+  async sendRecovery(email: string, code: string) {
+    return this.deliver(email, verificationMessage(code, false, true));
+  }
+
   async sendInvitation(email: string) {
     return this.deliver(email, invitationMessage());
   }

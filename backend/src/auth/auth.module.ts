@@ -2,6 +2,7 @@ import { PhotoController, PHOTO_DIR } from './photo.controller.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SplitController } from '../farms/split.controller.js';
+import { PasswordRecovery } from './password-recovery.js';
 import { Module } from '@nestjs/common';
 import { InvitationsController } from '../farms/invitations.controller.js';
 import { InvitationsService } from '../farms/invitations.service.js';
@@ -46,6 +47,7 @@ import { VerificationMail } from './verification-mail.js';
   ],
   providers: [
     AuthService,
+    PasswordRecovery,
     { provide: PHOTO_DIR, useValue: join(homedir(), '.agromanage', 'photos') },
     VerificationCodes,
     VerificationMail,

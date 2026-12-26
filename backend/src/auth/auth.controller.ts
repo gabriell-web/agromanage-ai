@@ -13,6 +13,7 @@ import { Public, CurrentUser, SignInService } from '@nestjs/authentication';
 import type { Account } from './account-session.js';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { z } from 'zod';
+import { PasswordRecovery } from './password-recovery.js';
 import { AuthService } from './auth.service.js';
 
 const registration = z.strictObject({
@@ -45,14 +46,37 @@ const confirmation = z.strictObject({
   code: z.string().regex(/^[0-9]{6}$/),
 });
 
+const reset = confirmation.extend({ password: registration.shape.password });
 @Controller('auth')
 @UseGuards(ThrottlerGuard)
 export class AuthController {
   constructor(
+    @Inject(PasswordRecovery) private readonly recovery: PasswordRecovery,
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(SignInService) private readonly sessions: SignInService,
   ) {}
 
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  forgotPassword(@Body() body: unknown) {
+    const parsed = registration.pick({ email: true }).safeParse(body);
+    if (!parsed.success)
+      throw new BadRequestException('Informe um e-mail válido.');
+    return this.recovery.request(parsed.data.email);
+  }
+  @Public()
+  @Post('reset-password')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async resetPassword(@Body() body: unknown) {
+    const parsed = reset.safeParse(body);
+    if (!parsed.success)
+      throw new BadRequestException('Confira o código e a nova senha.');
+    const { email, attemptId, code, password } = parsed.data;
+    await this.recovery.reset(email, attemptId, code, password);
+  }
   @Public()
   @Post('login')
   @HttpCode(200)
