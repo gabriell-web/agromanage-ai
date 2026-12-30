@@ -23,15 +23,19 @@ const payload = z.strictObject({
   photo: z.base64().min(4).max(90000).nullable(),
 });
 
+export function photoPath(directory: string, id: string) {
+  return join(
+    directory,
+    createHash('sha256').update(id).digest('hex') + '.jpg',
+  );
+}
+
 @Controller('auth/photo')
 @UseGuards(ThrottlerGuard)
 export class PhotoController {
   constructor(@Inject(PHOTO_DIR) private readonly directory: string) {}
   private file(user: Account) {
-    return join(
-      this.directory,
-      createHash('sha256').update(user.id).digest('hex') + '.jpg',
-    );
+    return photoPath(this.directory, user.id);
   }
 
   @Get()

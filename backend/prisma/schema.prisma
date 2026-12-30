@@ -17,7 +17,22 @@ enum PaymentSource {
   PERSONAL
 }
 
+model LoginSession {
+  id String @id
+  userId String
+  user User @relation(fields: [userId],references: [id],onDelete: Cascade)
+  createdAt DateTime
+  lastActiveAt DateTime
+  expiresAt DateTime
+  mfa String?
+  metadata String?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
 model User {
+  sessions LoginSession[]
   initialExpenses Movement[] @relation("InitialPayer")
   paidExpenses ExpensePayment[] @relation("ExpensePayer")
   expensePayments ExpensePayment[]

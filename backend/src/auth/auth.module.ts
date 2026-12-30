@@ -1,3 +1,5 @@
+import { DatabaseSessions } from './database-sessions.js';
+import { CloseAccountController } from './close-account.controller.js';
 import { PhotoController, PHOTO_DIR } from './photo.controller.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +14,7 @@ import { HarvestsController } from '../farms/harvests.controller.js';
 import { MovementsController } from '../farms/movements.controller.js';
 import { FarmsController } from '../farms/farms.controller.js';
 import { AccountSession } from './account-session.js';
-import { localOrigins } from '../local-expo.js';
+import { localOrigins, trustedOrigins } from '../local-expo.js';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { PrismaModule } from '../prisma/prisma.module.js';
 import { AuthController } from './auth.controller.js';
@@ -27,7 +29,7 @@ import { VerificationMail } from './verification-mail.js';
     PrismaModule,
     AuthenticationModule.forRoot({
       session: {
-        trustedOrigins: localOrigins,
+        trustedOrigins,
         cookie: {
           secure: !localOrigins.length,
           sameSite: 'strict',
@@ -42,6 +44,7 @@ import { VerificationMail } from './verification-mail.js';
   ],
   controllers: [
     AuthController,
+    CloseAccountController,
     PhotoController,
     FarmsController,
     SplitController,
@@ -54,9 +57,14 @@ import { VerificationMail } from './verification-mail.js';
   providers: [
     AuthService,
     PasswordRecovery,
-    { provide: PHOTO_DIR, useValue: join(homedir(), '.agromanage', 'photos') },
+    {
+      provide: PHOTO_DIR,
+      useValue:
+        process.env.PHOTO_DIR || join(homedir(), '.agromanage', 'photos'),
+    },
     VerificationCodes,
     VerificationMail,
+    ...(process.env.NODE_ENV === 'production' ? [DatabaseSessions] : []),
     AccountSession,
     InvitationsService,
   ],
