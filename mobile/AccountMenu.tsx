@@ -1,3 +1,4 @@
+import { Privacy } from './Privacy';
 import { profilePhoto } from './auth-api';
 import { pickPhoto } from './pick-photo';
 import { useEffect, useState } from 'react';
@@ -281,6 +282,7 @@ export function AccountMenu({
           )}
           {action('edit-2', 'Editar nome', edit)}
           {action('help-circle', 'Ajuda e suporte', () => setHelp(true))}
+          <Privacy account onClosed={leave} />
           {action('log-out', leaving ? 'Saindo…' : 'Sair da conta', leave)}
           {error && (
             <Text accessibilityRole="alert" style={s.error}>

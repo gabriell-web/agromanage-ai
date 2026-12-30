@@ -1,3 +1,4 @@
+import { Privacy } from './Privacy';
 import { Farms } from './Farms';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -561,6 +562,7 @@ export default function App() {
                   <Text style={s.hint}>Use de 8 a 128 caracteres.</Text>
                 )
               )}
+              {register && <Privacy />}
               {!register && (
                 <Pressable
                   accessibilityRole="button"

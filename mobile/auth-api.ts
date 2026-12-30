@@ -4,8 +4,12 @@ const localHost =
     ? 'localhost'
     : '127.0.0.1';
 const apiUrl =
-  process.env.EXPO_PUBLIC_API_URL ??
-  (__DEV__ ? `http://${localHost}:3000` : '');
+  !__DEV__ &&
+  typeof window !== 'undefined' &&
+  window.location?.protocol === 'https:'
+    ? window.location.origin
+    : (process.env.EXPO_PUBLIC_API_URL ??
+      (__DEV__ ? `http://${localHost}:3000` : ''));
 
 import type { HarvestInput, Harvest } from './harvest';
 export async function listHarvests(
@@ -194,6 +198,7 @@ async function request(
     | 'register'
     | 'verify-email'
     | 'login'
+    | 'close-account'
     | 'logout'
     | 'me'
     | 'profile'
@@ -284,6 +289,7 @@ async function request(
       result.status === 401 &&
       (invitation ||
         route === 'me' ||
+        route === 'close-account' ||
         route === 'logout' ||
         route === 'profile' ||
         route === 'photo' ||
@@ -410,6 +416,12 @@ async function request(
       throw new Error(
         'Código inválido ou expirado. Confira o último e-mail ou peça um novo código.',
       );
+    if (route === 'close-account' && result.status === 409)
+      throw new Error(
+        'Esta conta tem vínculos. Solicite a exclusão pelo suporte para preservar o histórico das roças.',
+      );
+    if (route === 'close-account' && result.status === 400)
+      throw new Error('Confira a senha e a confirmação.');
     if (result.status === 400)
       throw new Error(
         route !== 'verify-email'
@@ -440,6 +452,7 @@ async function request(
       accept: 200,
       decline: 200,
       cancel: 200,
+      'close-account': 204,
       logout: 204,
     };
     if (result.status !== expected[route]) throw new Error(unavailable);
@@ -830,6 +843,10 @@ export async function payExpense(
     season,
   );
   return response.status !== 401;
+}
+export async function closeAccount(password: string, confirmation: string) {
+  const response = await request('close-account', { password, confirmation });
+  if (response.status === 401) throw new Error('Entre na conta novamente.');
 }
 export async function logout() {
   await request('logout', {});
