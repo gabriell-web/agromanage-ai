@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { AccountMenu, type AccountActions } from './AccountMenu';
+import { CatalogField } from './CatalogField';
 import { s } from './farm-styles';
 import { Invitations, roleLabel } from './Invitations';
-import { Movements } from './Movements';
+import { Seasons } from './Seasons';
 import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import {
   createFarm,
+  changeFarm,
+  FarmChanged,
   listInvitations,
   listFarms,
   type Farm,
@@ -34,6 +37,7 @@ export function Farms({
   const [selected, setSelected] = useState<Farm | null>(null);
   const [farms, setFarms] = useState<Farm[] | null>(null);
   const [form, setForm] = useState<FarmInput | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -134,6 +138,8 @@ export function Farms({
   }, [sharedId, expired]);
 
   function goBack() {
+    setConfirmArchive(false);
+    setMessage('');
     if (form) {
       setForm(null);
       setMessage('');
@@ -141,12 +147,42 @@ export function Farms({
     }
   }
 
+  async function update(action: 'edit' | 'archive' | 'reopen') {
+    if (!selected || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const updated = await changeFarm(
+        selected,
+        action,
+        action === 'edit' ? (form ?? undefined) : undefined,
+      );
+      if (!updated) return expired();
+      setFarms(
+        (rows) =>
+          rows?.map((row) => (row.id === updated.id ? updated : row)) ?? null,
+      );
+      setSelected(updated);
+      goBack();
+    } catch (e) {
+      if (e instanceof FarmChanged) {
+        goBack();
+        setSelected(null);
+        setFarms(null);
+        setRetry((n) => n + 1);
+      }
+      setMessage(e instanceof Error ? e.message : 'Confira os dados da roça.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save() {
     if (!form || busy) return;
     if (!form.name.trim() || !form.crop.trim() || !form.municipality.trim()) {
       setMessage('Preencha o nome da roça, a cultura e o município.');
       return;
     }
+    if (selected) return update('edit');
     setMessage('');
     setBusy(true);
     try {
@@ -192,10 +228,63 @@ export function Farms({
         close={() => setMenu(false)}
       />
     );
-  if (selected)
+  if (selected && confirmArchive) {
+    const archived = !!selected.archivedAt;
     return (
-      <Movements
+      <>
+        <Text style={s.title}>
+          {archived ? 'Reabrir roça?' : 'Arquivar roça?'}
+        </Text>
+        <Text style={[s.name, { marginBottom: 10 }]}>{selected.name}</Text>
+        <Text style={s.note}>
+          {archived
+            ? 'Os participantes atuais voltam a ter as permissões anteriores. Convites cancelados continuam cancelados.'
+            : 'O histórico continuará disponível para os participantes. Novos lançamentos e alterações ficarão suspensos. Os convites pendentes serão cancelados. Você pode reabrir a roça depois.'}
+        </Text>
+        {!!message && (
+          <Text style={s.error} accessibilityRole="alert">
+            {message}
+          </Text>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={s.action}
+          onPress={() => update(archived ? 'reopen' : 'archive')}
+        >
+          <Text style={s.actionLabel}>
+            {busy
+              ? 'Salvando…'
+              : archived
+                ? 'Confirmar reabertura'
+                : 'Confirmar arquivamento'}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={s.back}
+          onPress={() => {
+            setConfirmArchive(false);
+            setMessage('');
+          }}
+        >
+          <Text style={s.backLabel}>Cancelar</Text>
+        </Pressable>
+      </>
+    );
+  }
+  if (selected && !form)
+    return (
+      <Seasons
+        key={selected.id}
         farm={selected}
+        settings={() => {
+          setMessage('');
+          if (selected.archivedAt) return setConfirmArchive(true);
+          const { name, crop, municipality, description } = selected;
+          setForm({ name, crop, municipality, description: description ?? '' });
+        }}
         people={() => setInvites(true)}
         expired={expired}
         back={() => setSelected(null)}
@@ -207,16 +296,18 @@ export function Farms({
         <>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Minhas roças"
+            accessibilityLabel={selected ? 'Voltar à roça' : 'Minhas roças'}
             disabled={busy}
             style={s.back}
             onPress={goBack}
           >
             <Feather name="arrow-left" color="#096342" size={18} />
-            <Text style={s.backLabel}>Minhas roças</Text>
+            <Text style={s.backLabel}>
+              {selected ? 'Voltar à roça' : 'Minhas roças'}
+            </Text>
           </Pressable>
           <Text accessibilityRole="header" style={s.title}>
-            Nova roça
+            {selected ? 'Editar roça' : 'Nova roça'}
           </Text>
         </>
       ) : (
@@ -282,36 +373,55 @@ export function Farms({
         </Pressable>
       )}
       {form ? (
-        fields.map(([key, label, example]) => (
-          <View key={key} style={s.group}>
-            <Text style={s.label}>{label}</Text>
-            <TextInput
-              style={[s.input, focus === key && s.focus]}
-              accessibilityLabel={label}
-              placeholder={example}
-              placeholderTextColor="#738279"
-              value={form[key]}
-              maxLength={key === 'description' ? 100 : 80}
-              editable={!busy}
-              autoCapitalize="sentences"
-              onFocus={() => setFocus(key)}
-              onBlur={() => setFocus(null)}
-              onChangeText={(text) => {
-                setMessage('');
-                setForm({ ...form, [key]: text });
-              }}
-              onSubmitEditing={key === 'description' ? save : undefined}
-            />
-          </View>
-        ))
+        fields.map(([key, label, example]) =>
+          key === 'crop' || key === 'municipality' ? (
+            <View key={key} style={s.group}>
+              <CatalogField
+                kind={key}
+                label={label}
+                value={form[key]}
+                disabled={busy}
+                history={key === 'crop' ? farms?.map((r) => r.crop) : undefined}
+                onSelect={(text) => {
+                  setMessage('');
+                  setForm({ ...form, [key]: text });
+                }}
+              />
+            </View>
+          ) : (
+            <View key={key} style={s.group}>
+              <Text style={s.label}>{label}</Text>
+              <TextInput
+                style={[s.input, focus === key && s.focus]}
+                accessibilityLabel={label}
+                placeholder={example}
+                placeholderTextColor="#738279"
+                value={form[key]}
+                maxLength={key === 'description' ? 100 : 80}
+                editable={!busy}
+                autoCapitalize="sentences"
+                onFocus={() => setFocus(key)}
+                onBlur={() => setFocus(null)}
+                onChangeText={(text) => {
+                  setMessage('');
+                  setForm({ ...form, [key]: text });
+                }}
+                onSubmitEditing={key === 'description' ? save : undefined}
+              />
+            </View>
+          ),
+        )
       ) : farms === null ? (
         !message && <Text style={s.note}>Carregando roças…</Text>
       ) : farms.length === 0 ? (
         <Text style={s.note}>Cadastre sua primeira roça para começar.</Text>
       ) : (
-        (['owner', 'shared'] as const).map((group) => {
-          const rows = farms.filter(
-            (row) => (row.role === 'owner') === (group === 'owner'),
+        (['owner', 'shared', 'archived'] as const).map((group) => {
+          const rows = farms.filter((row) =>
+            group === 'archived'
+              ? !!row.archivedAt
+              : !row.archivedAt &&
+                (row.role === 'owner') === (group === 'owner'),
           );
           return (
             rows.length > 0 && (
@@ -323,7 +433,13 @@ export function Farms({
                   ]}
                 >
                   <Feather
-                    name={group === 'owner' ? 'home' : 'users'}
+                    name={
+                      group === 'archived'
+                        ? 'archive'
+                        : group === 'owner'
+                          ? 'home'
+                          : 'users'
+                    }
                     color={group === 'owner' ? '#096342' : '#38536b'}
                     size={17}
                   />
@@ -334,9 +450,11 @@ export function Farms({
                       group === 'shared' && { color: '#38536b' },
                     ]}
                   >
-                    {group === 'owner'
-                      ? 'Roças próprias'
-                      : 'Compartilhadas comigo'}
+                    {group === 'archived'
+                      ? 'Arquivadas'
+                      : group === 'owner'
+                        ? 'Roças próprias'
+                        : 'Compartilhadas comigo'}
                   </Text>
                 </View>
                 {rows.map((row, index) => (
@@ -363,6 +481,9 @@ export function Farms({
                       <Text style={s.note}>
                         {row.crop} · {row.municipality}
                       </Text>
+                      {row.archivedAt && row.role === 'owner' && (
+                        <Text style={s.farmRole}>Responsável</Text>
+                      )}
                       {row.role !== 'owner' && (
                         <Text style={s.farmRole}>{roleLabel(row.role)}</Text>
                       )}
@@ -403,11 +524,27 @@ export function Farms({
             {form
               ? busy
                 ? 'Salvando…'
-                : 'Salvar roça'
+                : selected
+                  ? 'Salvar alterações'
+                  : 'Salvar roça'
               : farms === null
                 ? 'Tentar novamente'
                 : 'Cadastrar roça'}
           </Text>
+        </Pressable>
+      )}
+      {form && selected && (
+        <Pressable
+          accessibilityRole="button"
+          style={[s.back, { alignSelf: 'center', marginTop: 12 }]}
+          disabled={busy}
+          onPress={() => {
+            setMessage('');
+            setConfirmArchive(true);
+          }}
+        >
+          <Feather name="archive" size={17} color="#53645c" />
+          <Text style={s.note}>Arquivar roça</Text>
         </Pressable>
       )}
     </>

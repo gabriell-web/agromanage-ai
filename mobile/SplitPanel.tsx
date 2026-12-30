@@ -16,6 +16,7 @@ import {
 import Feather from '@expo/vector-icons/Feather';
 import { simulate, percentLabel } from './split';
 import { s } from './farm-styles';
+import { numericEdit } from './numeric';
 
 const person = (id: number) => ({ id, name: '', percent: '' });
 export function SplitPanel({
@@ -39,7 +40,7 @@ export function SplitPanel({
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [conflict, setConflict] = useState(false);
-  const owner = farm.role === 'owner';
+  const owner = farm.role === 'owner' && !farm.archivedAt;
   const saved = !!rule?.version && !editing;
   const label = 'Partilha da roça';
   useEffect(() => {
@@ -324,7 +325,10 @@ export function SplitPanel({
                           value={p.percent}
                           placeholder="%"
                           placeholderTextColor="#687a71"
-                          onChangeText={(text) => update(p.id, 'percent', text)}
+                          onChangeText={(text) => {
+                            const next = numericEdit(text, 'percent');
+                            if (next !== null) update(p.id, 'percent', next);
+                          }}
                         />
                         {people.length > 2 && (
                           <Pressable

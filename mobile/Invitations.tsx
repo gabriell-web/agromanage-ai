@@ -238,11 +238,12 @@ export function Invitations({
           </>
         ) : (
           <>
-            {button(
-              'Alterar para ' + roleLabel(next),
-              () => setChange(next),
-              true,
-            )}
+            {!farm.archivedAt &&
+              button(
+                'Alterar para ' + roleLabel(next),
+                () => setChange(next),
+                true,
+              )}
             <Pressable
               accessibilityRole="button"
               style={s.back}
@@ -352,7 +353,7 @@ export function Invitations({
               </View>
             );
           })}
-          {!!rows && (
+          {!farm.archivedAt && !!rows && (
             <Text
               accessibilityRole="header"
               style={[s.name, { marginTop: 12 }]}
@@ -368,6 +369,7 @@ export function Invitations({
         </Text>
       )}
       {farm &&
+        !farm.archivedAt &&
         rows &&
         (review ? (
           <View style={s.group}>

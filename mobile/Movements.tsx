@@ -1,3 +1,11 @@
+import {
+  Payables,
+  PaymentForm,
+  OriginPicker,
+  InitialPayment,
+  ExpenseStatus,
+  type Choice,
+} from './ExpensePayments';
 import { uuid } from 'expo';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -13,7 +21,10 @@ import {
   addMovement,
   correctMovement,
   deleteMovement,
+  PaymentCheck,
   listMovements,
+  type PaidBy,
+  type Payer,
   type Farm,
   type Movement,
   type MovementInput,
@@ -29,24 +40,17 @@ import {
   inPeriod,
   type Period,
 } from './money';
+import { HarvestPanel } from './HarvestPanel';
+import { PaidByPanel } from './PaidByPanel';
+import { MonthlyChart } from './MonthlyChart';
+import { Summary, ExpenseBreakdown } from './FinancialSummary';
 import { SplitPanel } from './SplitPanel';
 import { PeriodFilter } from './PeriodFilter';
+import { CatalogField } from './CatalogField';
 import { s } from './farm-styles';
+import { AmountInput } from './AmountInput';
+import { cashDisplay } from './money';
 
-const categories = {
-  receita: ['Venda'],
-  despesa: [
-    'Insumos',
-    'Sementes',
-    'Fertilizantes',
-    'Mão de obra',
-    'Maquinário',
-    'Transporte',
-    'Irrigação',
-    'Energia elétrica',
-    'Água',
-  ],
-};
 const brl = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
@@ -63,34 +67,49 @@ function today() {
 }
 
 export function Movements({
+  season,
+  picker,
   farm,
   back,
   people,
+  settings,
   expired,
 }: {
+  season: import('./auth-api').Season;
+  picker: import('react').ReactNode;
   farm: Farm;
   back: () => void;
   people: () => void;
+  settings: () => void;
   expired: () => void;
 }) {
   const [rows, setRows] = useState<Movement[] | null>(null);
   const [period, setPeriod] = useState<Period>(() => quickPeriod('all'));
   const [outside, setOutside] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [paying, setPaying] = useState<Movement | null>(null);
   const [editing, setEditing] = useState<Movement | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind | null>(null);
+  const [paidBy, setPaidBy] = useState<PaidBy>();
+  const [payers, setPayers] = useState<Payer[]>([]);
+  const [origin, setOrigin] = useState('');
+  const [payments, enablePayments] = useState(false);
+  const [choice, choose] = useState<Choice>(''),
+    [partial, setPartial] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today);
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState<number>();
   const [retry, setRetry] = useState(0);
   const [focus, setFocus] = useState('');
   const canCreate =
-    farm.role === 'owner' ||
-    (farm.role === 'contributor' && farm.canCreate === true);
+    !farm.archivedAt &&
+    (farm.role === 'owner' ||
+      (farm.role === 'contributor' && farm.canCreate === true));
   useEffect(() => {
     if (kind || busy) return;
     let active = true,
@@ -99,11 +118,14 @@ export function Movements({
       if (!active || loading) return;
       loading = true;
       try {
-        const items = await listMovements(farm.id);
+        const items = await listMovements(farm.id, season.number);
         if (!active) return;
         if (!items) expired();
         else {
-          setRows(items);
+          enablePayments(items.enabled);
+          setPayers(items.payers ?? []);
+          setPaidBy(items.paidBy);
+          setRows(items.rows);
           setError('');
         }
       } catch {
@@ -135,10 +157,14 @@ export function Movements({
     requestId.current = null;
     setConfirming(false);
     setEditing(row);
+    choose('');
+    setOrigin('');
+    setPartial('');
+    setChecked(undefined);
     setError('');
     setFocus('');
-    setAmount(row ? (row.amountCents / 100).toFixed(2).replace('.', ',') : '');
-    setCategory(row?.category ?? (type === 'receita' ? 'Venda' : ''));
+    setAmount(row ? cashDisplay(row.amountCents) : '');
+    setCategory(row?.category ?? (type === 'receita' ? 'Outra receita' : ''));
     setDate(row ? row.date.split('-').reverse().join('/') : today());
     setDescription(row?.description ?? '');
     setKind(type);
@@ -149,13 +175,18 @@ export function Movements({
     setBusy(true);
     setError('');
     try {
-      const id = await deleteMovement(farm.id, editing);
+      const id = await deleteMovement(farm.id, season.number, editing, checked);
       if (!id) return expired();
+      setPaidBy(undefined);
       setRows((current) => withoutMovement(current ?? [], id));
       setExpandedId(null);
       setOutside(false);
       open(null);
     } catch (e) {
+      if (e instanceof PaymentCheck) {
+        setChecked(e.received);
+        return;
+      }
       setError(
         e instanceof Error
           ? e.message
@@ -176,6 +207,33 @@ export function Movements({
       return setError('Informe um valor maior que zero, como 120,50.');
     if (!day)
       return setError('Informe uma data válida no formato dia/mês/ano.');
+    let initialPaidCents: number | undefined;
+    if (payments && kind === 'despesa' && !editing) {
+      if (!choice) return setError('Indique quanto pagou.');
+      const cents =
+        choice === 'Tudo'
+          ? amountCents
+          : choice === 'Depois'
+            ? 0
+            : parseCents(partial);
+      if (cents === null || (choice === 'Parte' && cents >= amountCents))
+        return setError('Informe um pagamento parcial menor que a despesa.');
+      if (cents > 0 && day > quickPeriod('today').end)
+        return setError('Confira a data do pagamento.');
+      if (cents && !origin) return setError('Escolha de onde saiu o dinheiro.');
+      initialPaidCents = cents;
+    }
+    if (editing?.expense) {
+      const paid = editing.expense.paidCents;
+      if (
+        kind !== 'despesa' ||
+        amountCents < paid ||
+        (paid > 0 && day !== editing.date)
+      )
+        return setError(
+          'Preserve o tipo da despesa, a data de pagamento e o total já pago.',
+        );
+    }
     if (!category.trim()) return setError('Escolha ou digite uma categoria.');
     setBusy(true);
     setError('');
@@ -188,12 +246,20 @@ export function Movements({
         description,
       };
       const saved = editing
-        ? await correctMovement(farm.id, editing, input)
-        : await addMovement(farm.id, input, (requestId.current ??= uuid.v4()));
+        ? await correctMovement(farm.id, season.number, editing, input)
+        : await addMovement(
+            farm.id,
+            season.number,
+            input,
+            (requestId.current ??= uuid.v4()),
+            initialPaidCents,
+            initialPaidCents ? origin : undefined,
+          );
       if (!saved) {
         expired();
         return;
       }
+      setPaidBy(undefined);
       setRows((current) => mergeMovement(current ?? [], saved));
       setOutside(!inPeriod(saved.date, period));
       setExpandedId(null);
@@ -215,7 +281,7 @@ export function Movements({
     change: (v: string) => void,
     max: number,
     example: string,
-    keyboard: 'decimal-pad' | 'number-pad' | 'default' = 'default',
+    keyboard: 'number-pad' | 'default' = 'default',
   ) {
     return (
       <View style={s.group}>
@@ -240,25 +306,84 @@ export function Movements({
     );
   }
   const filtered = (rows ?? []).filter((row) => inPeriod(row.date, period));
-  const { income, expenses, result } = totals(filtered);
-  const suggestions = kind
-    ? [
-        ...new Set([
-          ...categories[kind],
-          ...(rows ?? []).filter((r) => r.type === kind).map((r) => r.category),
-        ]),
-      ]
-    : [];
+  const { result } = totals(filtered);
   const alert = error ? (
     <Text accessibilityRole="alert" style={s.error}>
       {error}
     </Text>
   ) : null;
+  function paymentButton(row: Movement) {
+    if (
+      !payments ||
+      !canCreate ||
+      row.type !== 'despesa' ||
+      !row.expense ||
+      row.expense.paidCents >= row.amountCents
+    )
+      return null;
+    const changed =
+      editing &&
+      (amount !== cashDisplay(row.amountCents) ||
+        date !== row.date.split('-').reverse().join('/') ||
+        category !== row.category ||
+        description !== (row.description ?? ''));
+    if (changed)
+      return (
+        <Text style={s.note}>
+          Salve ou cancele a correção antes de registrar um pagamento.
+        </Text>
+      );
+    return (
+      <Pressable
+        accessibilityRole="button"
+        style={s.back}
+        disabled={busy}
+        onPress={() => setPaying(row)}
+      >
+        <Feather name="plus-circle" size={17} color="#096342" />
+        <Text style={s.backLabel}>Pagar dívida</Text>
+      </Pressable>
+    );
+  }
+
+  if (paying && canCreate && payments && paying.expense)
+    return (
+      <>
+        <Text accessibilityRole="header" style={s.title}>
+          Pagar dívida
+        </Text>
+        <Text style={s.label}>
+          {paying.category}
+          {paying.description ? ' · ' + paying.description : ''}
+        </Text>
+        <Text style={s.note}>
+          Faltam {money(paying.amountCents - paying.expense.paidCents)}
+        </Text>
+        <PaymentForm
+          payers={payers}
+          row={paying}
+          farmId={farm.id}
+          season={season.number}
+          expired={expired}
+          close={(saved) => {
+            setPaying(null);
+            if (saved) {
+              open(null);
+              setRows(null);
+              setRetry((n) => n + 1);
+            }
+          }}
+        />
+      </>
+    );
+
   if (editing && confirming)
     return (
       <>
         <Text accessibilityRole="header" style={s.title}>
-          Excluir lançamento?
+          {editing.id.startsWith('sale_')
+            ? 'Cancelar venda?'
+            : 'Excluir lançamento?'}
         </Text>
         <Text style={s.label}>
           {types[editing.type]} de {money(editing.amountCents)}
@@ -268,9 +393,23 @@ export function Movements({
           {editing.date.split('-').reverse().join('/')}
         </Text>
         <Text style={[s.note, { marginVertical: 18 }]}>
-          O lançamento sairá da lista e do saldo de {farm.name}. O histórico
-          ficará guardado. Não é possível desfazer pelo aplicativo.
+          {editing.id.startsWith('sale_')
+            ? 'A receita será retirada e a quantidade voltará ao estoque.'
+            : 'O lançamento sairá da lista e do saldo de ' +
+              farm.name +
+              '.'}{' '}
+          O histórico ficará guardado. Não é possível desfazer pelo aplicativo.
         </Text>
+        {checked !== undefined && (
+          <Text style={s.error}>
+            {editing.type === 'despesa'
+              ? 'Já foram pagos'
+              : 'Já foram recebidos'}{' '}
+            {money(checked)}. Confirme apenas se o dinheiro foi devolvido ou o
+            registro estava errado. Os pagamentos ficam no histórico. O app não
+            transfere dinheiro.
+          </Text>
+        )}
         {alert}
         <Pressable
           accessibilityRole="button"
@@ -279,7 +418,11 @@ export function Movements({
           onPress={remove}
         >
           <Text style={s.actionLabel}>
-            {busy ? 'Excluindo…' : 'Confirmar exclusão'}
+            {busy
+              ? 'Excluindo…'
+              : checked !== undefined
+                ? 'Conferi o pagamento, cancelar venda'
+                : 'Confirmar exclusão'}
           </Text>
         </Pressable>
         <Pressable
@@ -288,6 +431,7 @@ export function Movements({
           style={[s.back, { alignSelf: 'center' }]}
           onPress={() => {
             setError('');
+            if (editing.id.startsWith('sale_')) open(null);
             setConfirming(false);
           }}
         >
@@ -312,11 +456,14 @@ export function Movements({
         {editing ? 'Corrigir lançamento' : kind ? 'Nova ' + kind : farm.name}
       </Text>
       <Text style={[s.note, { marginBottom: 18 }]}>
-        {kind ? farm.name : farm.crop + ' · ' + farm.municipality}
+        {kind
+          ? farm.name + ' · ' + season.name
+          : season.crop + ' · ' + farm.municipality}
       </Text>
+      {!kind && picker}
       {kind ? (
         <>
-          {editing && (
+          {editing && !editing.expense && (
             <View style={t.chips}>
               {(['receita', 'despesa'] as const).map((type) => (
                 <Pressable
@@ -325,7 +472,13 @@ export function Movements({
                   accessibilityRole="button"
                   accessibilityState={{ selected: type === kind }}
                   style={[t.chip, type === kind && t.active]}
-                  onPress={() => setKind(type)}
+                  onPress={() => {
+                    if (type !== kind) {
+                      setKind(type);
+                      setCategory('');
+                      setError('');
+                    }
+                  }}
                 >
                   <Text
                     style={[s.backLabel, type === kind && { color: 'white' }]}
@@ -336,7 +489,19 @@ export function Movements({
               ))}
             </View>
           )}
-          {input('Valor (R$)', amount, setAmount, 20, '0,00', 'decimal-pad')}
+          <View style={s.group}>
+            <Text style={s.label}>Valor (R$)</Text>
+            <AmountInput
+              label="Valor (R$)"
+              money
+              value={amount}
+              disabled={busy}
+              onChange={(v) => {
+                setAmount(v);
+                setError('');
+              }}
+            />
+          </View>
           {input(
             'Data',
             date,
@@ -345,40 +510,69 @@ export function Movements({
             'DD/MM/AAAA',
             'number-pad',
           )}
-          {input(
-            'Categoria',
-            category,
-            setCategory,
-            50,
-            'Escolha abaixo ou digite outra',
+          {payments && kind === 'despesa' && !editing && (
+            <InitialPayment
+              choice={choice}
+              choose={(v) => {
+                choose(v);
+                setError('');
+              }}
+              partial={partial}
+              change={(v) => {
+                setPartial(v);
+                setError('');
+              }}
+              busy={busy}
+              total={parseCents(amount)}
+            />
           )}
-          <View style={t.chips}>
-            {suggestions.map((item) => (
-              <Pressable
-                key={item}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityState={{ selected: item === category }}
-                style={[t.chip, category === item && t.active]}
-                onPress={() => {
-                  setCategory(item);
+          {payments &&
+            kind === 'despesa' &&
+            !editing &&
+            (choice === 'Tudo' || choice === 'Parte') && (
+              <OriginPicker
+                payers={payers}
+                value={origin}
+                busy={busy}
+                change={(v) => {
+                  setOrigin(v);
                   setError('');
                 }}
-              >
-                <Text
-                  style={[s.backLabel, category === item && { color: 'white' }]}
-                >
-                  {item}
-                </Text>
-              </Pressable>
-            ))}
+              />
+            )}
+          {editing?.expense && (
+            <Text style={s.note}>
+              Já pago · {money(editing.expense.paidCents)}
+            </Text>
+          )}
+          {editing && paymentButton(editing)}
+          {kind === 'receita' && !editing && (
+            <Text style={s.description}>
+              Para baixar estoque, use Vendi. A receita já entra
+              automaticamente.
+            </Text>
+          )}
+          <View style={s.group}>
+            <CatalogField
+              kind={kind}
+              label="Categoria"
+              disabled={busy}
+              value={category}
+              history={(rows ?? [])
+                .filter((r) => r.type === kind && !r.id.startsWith('sale_'))
+                .map((r) => r.category)}
+              onSelect={(v) => {
+                setCategory(v);
+                setError('');
+              }}
+            />
           </View>
           {input(
             'Descrição (opcional)',
             description,
             setDescription,
             100,
-            kind === 'receita' ? 'Venda da produção' : 'Compra de sementes',
+            kind === 'receita' ? 'Serviço prestado' : 'Compra de sementes',
           )}
           {alert}
           <Pressable
@@ -443,21 +637,51 @@ export function Movements({
         </>
       ) : (
         <>
+          {!!farm.archivedAt && (
+            <Text style={[s.backLabel, { marginBottom: 12 }]}>
+              Arquivada · Somente consulta
+            </Text>
+          )}
           {farm.role === 'owner' ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Pessoas e acessos"
-              onPress={people}
-              style={[s.back, { marginBottom: 10 }]}
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                columnGap: 12,
+              }}
             >
-              <Feather name="users" size={18} color="#096342" />
-              <Text style={s.backLabel}>Pessoas e acessos</Text>
-            </Pressable>
+              {Number.isInteger(farm.version) && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={s.back}
+                  onPress={settings}
+                >
+                  <Feather
+                    name={farm.archivedAt ? 'rotate-ccw' : 'edit-2'}
+                    size={17}
+                    color="#096342"
+                  />
+                  <Text style={s.backLabel}>
+                    {farm.archivedAt ? 'Reabrir roça' : 'Editar roça'}
+                  </Text>
+                </Pressable>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Pessoas e acessos"
+                onPress={people}
+                style={[s.back, { marginBottom: 10 }]}
+              >
+                <Feather name="users" size={18} color="#096342" />
+                <Text style={s.backLabel}>Pessoas e acessos</Text>
+              </Pressable>
+            </View>
           ) : (
             <Text style={[s.note, { marginBottom: 14 }]}>
               {farm.role === 'contributor'
                 ? canCreate
-                  ? 'Colaborador · Pode registrar receitas e despesas'
+                  ? 'Colaborador · Pode registrar lançamentos e colheitas'
                   : 'Colaborador · Somente consulta'
                 : 'Leitor · Somente consulta'}
             </Text>
@@ -478,21 +702,7 @@ export function Movements({
               vê-lo.
             </Text>
           )}
-          <View style={t.summary}>
-            <Text style={t.caption}>Resultado do período</Text>
-            <Text style={t.result}>{money(result)}</Text>
-            {(
-              [
-                ['Receitas', income],
-                ['Despesas', expenses],
-              ] as const
-            ).map(([label, value]) => (
-              <View key={label} style={t.line}>
-                <Text style={t.caption}>{label}</Text>
-                <Text style={s.actionLabel}>{money(value)}</Text>
-              </View>
-            ))}
-          </View>
+          <Summary rows={filtered} />
           <SplitPanel
             farm={farm}
             expired={expired}
@@ -500,35 +710,36 @@ export function Movements({
             result={result}
             money={money}
           />
-          {canCreate && (
-            <View style={t.actions}>
-              {(['receita', 'despesa'] as const).map((type) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={'Nova ' + type}
-                  key={type}
-                  style={[t.add, type === 'despesa' && t.out]}
-                  onPress={() => open(type)}
-                >
-                  <Feather
-                    name={
-                      type === 'receita' ? 'arrow-down-left' : 'arrow-up-right'
-                    }
-                    size={18}
-                    color={type === 'receita' ? '#096342' : '#963a22'}
-                  />
-                  <Text
-                    style={[
-                      s.backLabel,
-                      type === 'despesa' && { color: '#963a22' },
-                    ]}
-                  >
-                    {types[type]}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+          <HarvestPanel
+            key={farm.id + season.number}
+            season={season.number}
+            id={farm.id}
+            expired={expired}
+            canCreate={canCreate}
+            period={period}
+            rows={rows ?? []}
+            open={open}
+            refresh={() => setRetry((n) => n + 1)}
+          />
+          {payments && (
+            <Payables
+              payers={payers}
+              rows={rows}
+              farmId={farm.id}
+              season={season.number}
+              expired={expired}
+              canCreate={canCreate}
+              refresh={() => setRetry((n) => n + 1)}
+            />
           )}
+          {payments && paidBy && <PaidByPanel data={paidBy} />}
+          <MonthlyChart
+            key={period.start + '|' + period.end}
+            rows={filtered}
+            history={rows}
+            period={period}
+          />
+          <ExpenseBreakdown rows={filtered} />
           <View style={[t.line, { marginBottom: 12 }]}>
             <Text style={s.name}>Lançamentos</Text>
             <Pressable
@@ -575,19 +786,34 @@ export function Movements({
                   {money(row.amountCents)}
                 </Text>
               </View>
+              {payments && row.type === 'despesa' && (
+                <ExpenseStatus row={row} />
+              )}
+              {paymentButton(row)}
               {farm.role === 'owner' && Number.isInteger(row.version) && (
                 <View style={t.line}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      'Corrigir ' + (row.description || row.category)
-                    }
-                    style={s.back}
-                    onPress={() => open(row.type, row)}
-                  >
-                    <Feather name="edit-2" size={15} color="#096342" />
-                    <Text style={s.backLabel}>Corrigir</Text>
-                  </Pressable>
+                  {!farm.archivedAt && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        (row.id.startsWith('sale_')
+                          ? 'Cancelar venda '
+                          : 'Corrigir ') + (row.description || row.category)
+                      }
+                      style={s.back}
+                      onPress={() => {
+                        open(row.type, row);
+                        if (row.id.startsWith('sale_')) setConfirming(true);
+                      }}
+                    >
+                      <Feather name="edit-2" size={15} color="#096342" />
+                      <Text style={s.backLabel}>
+                        {row.id.startsWith('sale_')
+                          ? 'Cancelar venda'
+                          : 'Corrigir'}
+                      </Text>
+                    </Pressable>
+                  )}
                   {row.history.length > 0 && (
                     <Pressable
                       accessibilityRole="button"
@@ -646,20 +872,6 @@ export function Movements({
   );
 }
 const t = StyleSheet.create({
-  summary: {
-    backgroundColor: '#163f32',
-    padding: 20,
-    borderRadius: 16,
-    gap: 7,
-  },
-  result: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 29,
-    color: 'white',
-    letterSpacing: -0.7,
-    marginBottom: 12,
-  },
-  caption: { ...s.note, color: '#dfede6' },
   line: {
     flexDirection: 'row',
     flexWrap: 'wrap',

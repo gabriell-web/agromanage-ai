@@ -7,6 +7,184 @@ const apiUrl =
   process.env.EXPO_PUBLIC_API_URL ??
   (__DEV__ ? `http://${localHost}:3000` : '');
 
+import type { HarvestInput, Harvest } from './harvest';
+export async function listHarvests(
+  id: string,
+  season: number,
+): Promise<Harvest[] | null> {
+  const response = await request(
+    'harvests',
+    undefined,
+    id,
+    undefined,
+    undefined,
+    season,
+  );
+  return response.status === 401 ? null : response.json();
+}
+export async function addHarvest(
+  id: string,
+  season: number,
+  input: HarvestInput,
+  requestId: string,
+): Promise<Harvest | null> {
+  const response = await request(
+    'harvests',
+    { ...input, requestId },
+    id,
+    undefined,
+    undefined,
+    season,
+  );
+  return response.status === 401 ? null : response.json();
+}
+export type StockRecord = Harvest & {
+  kind: 'colheita' | 'perda' | 'consumo' | 'doacao' | 'ajuste';
+  reason: string | null;
+  authorName: string | null;
+};
+export type Production = {
+  legacy?: boolean;
+  sales: Sale[];
+  stock: number;
+  harvests: StockRecord[];
+};
+export type Sale = Harvest & {
+  harvestId: string | null;
+  buyer: string | null;
+  dueDate: string | null;
+  authorName: string | null;
+  receivedCents: number | null;
+  initialReceivedCents: number | null;
+  receipts: {
+    id: string;
+    amountCents: number;
+    date: string;
+    authorName: string | null;
+  }[];
+  amountCents: number;
+  priceCents: number;
+  confirmedShortage: boolean;
+};
+export type StockWarning = {
+  available: number;
+  missing: number;
+  token: string;
+  limitingDate: string;
+};
+export async function listSales(
+  id: string,
+  season: number,
+): Promise<Production | null> {
+  const r = await request('sales', undefined, id, undefined, undefined, season);
+  if (r.status === 401) return null;
+  const items: Production = await r.json();
+  if (items.harvests || !__DEV__) return items;
+  // A prévia pode estar conectada à API anterior até a ativação da migração 014.
+  const harvests = await listHarvests(id, season);
+  return harvests
+    ? {
+        legacy: true,
+        stock: items.stock,
+        harvests: harvests.map((h) => ({
+          ...h,
+          kind: 'colheita',
+          reason: null,
+          authorName: null,
+        })),
+        sales: items.sales.map((r) => ({
+          ...r,
+          receipts: [],
+          receivedCents: null,
+          initialReceivedCents: null,
+        })),
+      }
+    : null;
+}
+export async function saveStockEvent(
+  id: string,
+  season: number,
+  data: (
+    | { saleId: string; date: string; amountCents: number }
+    | (HarvestInput & { kind: string; reason?: string })
+  ) & { requestId: string },
+) {
+  const r = await request(
+    'sales',
+    { ...data },
+    id,
+    undefined,
+    undefined,
+    season,
+  );
+  if (r.status === 401) return null;
+  if (r.status === 409)
+    throw new Error(
+      'saleId' in data
+        ? 'Confira o saldo atualizado da venda.'
+        : 'Confira o estoque disponível nessa data.',
+    );
+  return true;
+}
+export async function addSale(
+  id: string,
+  season: number,
+  input: HarvestInput,
+  priceCents: number,
+  requestId: string,
+  payment: null | {
+    receivedCents: number;
+    harvestMilli?: number;
+    buyer?: string;
+    dueDate?: string;
+  },
+  confirmation?: string,
+): Promise<{ sale: Sale } | { warning: StockWarning } | null> {
+  const r = await request(
+    'sales',
+    {
+      ...input,
+      ...payment,
+      priceCents,
+      requestId,
+      ...(confirmation ? { confirmation } : {}),
+    },
+    id,
+    undefined,
+    undefined,
+    season,
+  );
+  if (r.status === 401) return null;
+  const result = await r.json();
+  if (r.status === 409 && !result.warning)
+    throw new Error('Envio já processado. Confira as vendas da roça.');
+  return result;
+}
+export type Season = { number: number; name: string; crop: string };
+export async function listSeasons(
+  id: string,
+): Promise<Season[] | null | 'legacy'> {
+  const r = await request('seasons', undefined, id);
+  if (r.status === 404) {
+    const body = await r.json();
+    if (
+      __DEV__ &&
+      body.message ===
+        'Cannot GET /auth/farms/' + encodeURIComponent(id) + '/seasons'
+    )
+      return 'legacy';
+    throw new Error('Roça indisponível.');
+  }
+  return r.status === 401 ? null : r.json();
+}
+export async function createSeason(
+  id: string,
+  name: string,
+  crop: string,
+): Promise<Season | null> {
+  const r = await request('seasons', { name, crop }, id);
+  return r.status === 401 ? null : r.json();
+}
 export type Attempt = { email: string; attemptId: string; retryAt: number };
 
 async function request(
@@ -21,15 +199,21 @@ async function request(
     | 'profile'
     | 'photo'
     | 'split'
+    | 'settings'
     | 'farms'
+    | 'farms/overview'
     | 'access'
     | 'invitations'
     | Decision
+    | 'seasons'
+    | 'sales'
+    | 'harvests'
     | 'movements',
   data?: Record<string, string | number | null | SplitRule['shares']>,
   resourceId?: string,
   correctionId?: string,
-  action: 'corrections' | 'deletions' = 'corrections',
+  action: 'corrections' | 'deletions' | 'payments' = 'corrections',
+  season?: number,
 ) {
   const unavailable = 'Não foi possível conectar ao servidor. Tente novamente.';
   if (!apiUrl || (!__DEV__ && !apiUrl.startsWith('https://')))
@@ -42,33 +226,54 @@ async function request(
     const invitation =
       decision || route === 'invitations' || route === 'access';
     const id = encodeURIComponent(resourceId ?? '');
-    const path = decision
-      ? 'invitations/' + id + '/' + route
-      : (route === 'invitations' || route === 'access' || route === 'split') &&
-          resourceId
-        ? 'farms/' + id + '/' + route
-        : route === 'movements'
-          ? 'farms/' +
-            id +
-            '/movements' +
-            (correctionId
-              ? '/' + encodeURIComponent(correctionId) + '/' + action
-              : '')
-          : route;
-    const result = await fetch(apiUrl + '/auth/' + path, {
-      method: data ? 'POST' : 'GET',
-      headers: data ? { 'Content-Type': 'application/json' } : {},
-      body: JSON.stringify(data),
-      credentials:
-        route === 'register' ||
-        route === 'verify-email' ||
-        route === 'forgot-password' ||
-        route === 'reset-password'
-          ? 'omit'
-          : 'include',
-      redirect: 'error',
-      signal: controller.signal,
-    }).catch(() => {
+    const path =
+      route === 'sales' && data?.saleId
+        ? 'farms/' + id + '/sales/receipts'
+        : route === 'sales' && data?.kind
+          ? 'farms/' + id + '/sales/outflows'
+          : decision
+            ? 'invitations/' + id + '/' + route
+            : (route === 'invitations' ||
+                  route === 'access' ||
+                  route === 'split' ||
+                  route === 'seasons' ||
+                  route === 'sales' ||
+                  route === 'harvests' ||
+                  route === 'settings') &&
+                resourceId
+              ? 'farms/' + id + '/' + route
+              : route === 'movements'
+                ? 'farms/' +
+                  id +
+                  '/movements' +
+                  (correctionId
+                    ? '/' + encodeURIComponent(correctionId) + '/' + action
+                    : '')
+                : route;
+    const result = await fetch(
+      apiUrl +
+        '/auth/' +
+        path +
+        (season === undefined
+          ? ''
+          : '?season=' +
+            season +
+            (route === 'movements' && !data ? '&payments=1' : '')),
+      {
+        method: data ? 'POST' : 'GET',
+        headers: data ? { 'Content-Type': 'application/json' } : {},
+        body: JSON.stringify(data),
+        credentials:
+          route === 'register' ||
+          route === 'verify-email' ||
+          route === 'forgot-password' ||
+          route === 'reset-password'
+            ? 'omit'
+            : 'include',
+        redirect: 'error',
+        signal: controller.signal,
+      },
+    ).catch(() => {
       throw new Error(
         route === 'movements' && data && !correctionId
           ? 'Não foi possível confirmar. Tente salvar novamente neste formulário ou confira o resumo.'
@@ -82,11 +287,49 @@ async function request(
         route === 'logout' ||
         route === 'profile' ||
         route === 'photo' ||
+        route === 'settings' ||
         route === 'split' ||
         route === 'movements' ||
+        route === 'seasons' ||
+        route === 'sales' ||
+        route === 'harvests' ||
+        route === 'farms/overview' ||
         route === 'farms')
     )
       return result;
+    if (__DEV__ && route === 'seasons' && !data && result.status === 404)
+      return result;
+    if (route === 'seasons' && !result.ok)
+      throw new Error(
+        result.status === 409
+          ? 'Já existe uma safra com esse nome.'
+          : result.status === 400
+            ? 'Confira o nome e a cultura.'
+            : 'Não foi possível acessar as safras. Reabra a roça.',
+      );
+    if (route === 'sales' && result.status === 409) return result;
+    if (route === 'sales' && !result.ok)
+      throw new Error(
+        result.status === 400
+          ? 'Confira quantidade, data e preço.'
+          : 'Venda indisponível. Confira o acesso e reabra a roça.',
+      );
+    if (route === 'harvests' && !result.ok)
+      throw new Error(
+        result.status === 400
+          ? 'Confira data, unidade e peso.'
+          : result.status === 409
+            ? 'Confira as colheitas antes de repetir o registro.'
+            : 'Colheitas indisponíveis. Reabra a roça e confira o acesso.',
+      );
+    if (route === 'settings' && !result.ok) {
+      if (result.status === 409)
+        throw new FarmChanged(
+          'A roça mudou em outra sessão. Atualize a lista antes de editar.',
+        );
+      if (result.status === 400) throw new Error('Confira os dados da roça.');
+      throw new Error('Não foi possível alterar esta roça. Atualize a lista.');
+    }
     if (route === 'split' && !result.ok) {
       if (result.status === 409)
         throw new SplitConflict(
@@ -120,6 +363,29 @@ async function request(
       throw new Error('Informe um nome ou apelido de até 60 caracteres.');
     if (route === 'farms' && result.status === 400)
       throw new Error('Confira o nome da roça, a cultura e o município.');
+    if (
+      route === 'movements' &&
+      result.status === 400 &&
+      data?.origin &&
+      !['SELF', 'FARM'].includes(String(data.origin))
+    ) {
+      throw new Error(
+        'Confira o valor, a data e se a pessoa ainda participa da roça.',
+      );
+    }
+    if (action === 'payments' && !result.ok)
+      throw new Error(
+        result.status === 409
+          ? 'Confira o saldo atualizado e os pagamentos.'
+          : result.status === 400
+            ? 'Confira a data e o valor.'
+            : 'Pagamento indisponível. Reabra a roça.',
+      );
+    if (action === 'deletions' && result.status === 409) {
+      const conflict = await result.json();
+      if (Number.isSafeInteger(conflict.receivedCents))
+        throw new PaymentCheck(conflict.receivedCents);
+    }
     if (action === 'deletions' && [404, 409].includes(result.status))
       throw new Error(
         'Lançamento alterado ou indisponível. Reabra a roça para atualizar a lista.',
@@ -161,8 +427,13 @@ async function request(
       me: 200,
       profile: 200,
       photo: 200,
+      settings: 201,
       split: data ? 201 : 200,
+      'farms/overview': 200,
       farms: data ? 201 : 200,
+      seasons: data ? 201 : 200,
+      sales: data ? 201 : 200,
+      harvests: data ? 201 : 200,
       movements: data ? 201 : 200,
       access: 200,
       invitations: data ? 201 : 200,
@@ -281,11 +552,22 @@ export type FarmInput = {
 };
 export type Farm = Omit<FarmInput, 'description'> & {
   role: 'owner' | InviteRole;
+  version: number;
+  archivedAt: string | null;
   canCreate?: boolean;
   id: string;
   description: string | null;
 };
 
+export type OverviewFarm = Farm & { movements: import('./money').Entry[] };
+export async function getOverview(): Promise<OverviewFarm[] | null> {
+  const response = await request('farms/overview');
+  if (response.status === 401) return null;
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.some((r) => !Array.isArray(r.movements)))
+    throw new Error('Painel indisponível');
+  return rows;
+}
 export async function listFarms(): Promise<Farm[] | null> {
   const response = await request('farms');
   if (response.status === 401) return null;
@@ -293,6 +575,21 @@ export async function listFarms(): Promise<Farm[] | null> {
   if (!Array.isArray(rows))
     throw new Error('Não foi possível carregar as roças.');
   return rows;
+}
+
+export class FarmChanged extends Error {}
+export async function changeFarm(
+  farm: Farm,
+  action: 'edit' | 'archive' | 'reopen',
+  data?: FarmInput,
+): Promise<Farm | null> {
+  const response = await request(
+    'settings',
+    { ...data, action, version: farm.version },
+    farm.id,
+  );
+  if (response.status === 401) return null;
+  return response.json();
 }
 
 export async function createFarm(data: FarmInput): Promise<Farm | null> {
@@ -372,7 +669,24 @@ export type MovementInput = {
   description: string;
   date: string;
 };
+export type Payer = { id: string; name: string | null };
+type Funding = {
+  source?: 'FARM' | 'PERSONAL' | null;
+  payerName?: string | null;
+};
 export type Movement = Omit<MovementInput, 'description'> & {
+  expense?: Funding & {
+    initialPaidCents: number;
+    paidCents: number;
+    payments: Array<
+      Funding & {
+        id: string;
+        amountCents: number;
+        date: string;
+        authorName: string | null;
+      }
+    >;
+  };
   id: string;
   description: string | null;
   version?: number;
@@ -386,15 +700,26 @@ export type Movement = Omit<MovementInput, 'description'> & {
   >;
 };
 
-export async function deleteMovement(farmId: string, row: Movement) {
+export class PaymentCheck extends Error {
+  constructor(public received: number) {
+    super('Confira o pagamento antes de cancelar.');
+  }
+}
+export async function deleteMovement(
+  farmId: string,
+  season: number,
+  row: Movement,
+  checkedCents?: number,
+) {
   if (row.version === undefined)
     throw new Error('Apenas o responsável pode alterar lançamentos.');
   const response = await request(
     'movements',
-    { version: row.version },
+    { version: row.version, ...(checkedCents ? { checkedCents } : {}) },
     farmId,
     row.id,
     'deletions',
+    season,
   );
   if (response.status === 401) return null;
   const result = await response.json();
@@ -405,6 +730,7 @@ export async function deleteMovement(farmId: string, row: Movement) {
 
 export async function correctMovement(
   farmId: string,
+  season: number,
   row: Movement,
   data: MovementInput,
 ): Promise<Movement | null> {
@@ -415,32 +741,96 @@ export async function correctMovement(
     { ...data, version: row.version },
     farmId,
     row.id,
+    undefined,
+    season,
   );
   if (response.status === 401) return null;
   return response.json();
 }
 
+export type PaidBy = {
+  total: number;
+  farm: number;
+  unknown: number;
+  unchecked: number;
+  participants: { name: string; cents: number }[];
+};
 export async function listMovements(
   farmId: string,
-): Promise<Movement[] | null> {
-  const response = await request('movements', undefined, farmId);
+  season: number,
+): Promise<{
+  rows: Movement[];
+  enabled: boolean;
+  payers?: Payer[];
+  paidBy?: PaidBy;
+} | null> {
+  const response = await request(
+    'movements',
+    undefined,
+    farmId,
+    undefined,
+    undefined,
+    season,
+  );
   if (response.status === 401) return null;
-  const rows = await response.json();
-  if (!Array.isArray(rows))
+  const result = await response.json();
+  if (Array.isArray(result)) return { rows: result, enabled: false };
+  if (!Array.isArray(result?.rows))
     throw new Error('Não foi possível carregar os lançamentos.');
-  return rows;
+  return {
+    rows: result.rows,
+    enabled: true,
+    payers: result.payers,
+    paidBy: result.paidBy,
+  };
 }
 
 export async function addMovement(
   farmId: string,
+  season: number,
   data: MovementInput,
   requestId: string,
+  initialPaidCents?: number,
+  origin?: string,
 ): Promise<Movement | null> {
-  const response = await request('movements', { ...data, requestId }, farmId);
+  const response = await request(
+    'movements',
+    {
+      ...data,
+      requestId,
+      ...(origin ? { origin } : {}),
+      ...(initialPaidCents !== undefined ? { initialPaidCents } : {}),
+    },
+    farmId,
+    undefined,
+    undefined,
+    season,
+  );
   if (response.status === 401) return null;
   return response.json();
 }
 
+export async function payExpense(
+  farmId: string,
+  season: number,
+  id: string,
+  payment: {
+    requestId: string;
+    date: string;
+    amountCents: number;
+    origin: string;
+  },
+) {
+  const response = await request(
+    'movements',
+    { ...payment },
+    farmId,
+    id,
+    'payments',
+    season,
+  );
+  return response.status !== 401;
+}
 export async function logout() {
   await request('logout', {});
 }
