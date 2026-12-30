@@ -6,6 +6,9 @@ import { PasswordRecovery } from './password-recovery.js';
 import { Module } from '@nestjs/common';
 import { InvitationsController } from '../farms/invitations.controller.js';
 import { InvitationsService } from '../farms/invitations.service.js';
+import { SeasonsController } from '../farms/seasons.controller.js';
+import { SalesController } from '../farms/sales.controller.js';
+import { HarvestsController } from '../farms/harvests.controller.js';
 import { MovementsController } from '../farms/movements.controller.js';
 import { FarmsController } from '../farms/farms.controller.js';
 import { AccountSession } from './account-session.js';
@@ -43,6 +46,9 @@ import { VerificationMail } from './verification-mail.js';
     FarmsController,
     SplitController,
     MovementsController,
+    HarvestsController,
+    SalesController,
+    SeasonsController,
     InvitationsController,
   ],
   providers: [

@@ -57,6 +57,8 @@ describe('Farms by account', () => {
   const addRevision = vi.fn();
   const saveEntry = vi.fn();
   const checkWriter = vi.fn();
+  const editFarm = vi.fn(),
+    cancelPending = vi.fn();
   const insertOnce = vi.fn();
   const readEntries = vi.fn();
   let app: INestApplication<App>;
@@ -74,7 +76,10 @@ describe('Farms by account', () => {
         $transaction<T>(work: (tx: unknown) => Promise<T>) {
           return work(this);
         },
-        $queryRaw: checkWriter,
+        $queryRaw: (sql: TemplateStringsArray, ...args: unknown[]) =>
+          sql[0].includes('FROM "Farm"')
+            ? [{ id: 'farm-a' }]
+            : checkWriter(sql, ...args),
         user: {
           findUnique: ({ where }: { where: { email: string } }) => ({
             ...accounts.find((u) => u.email === where.email),
@@ -90,7 +95,9 @@ describe('Farms by account', () => {
           findFirst: findEntry,
         },
         movementRevision: { create: addRevision },
+        farmInvitation: { updateMany: cancelPending },
         farm: {
+          updateManyAndReturn: editFarm,
           findFirst: ({
             where,
           }: {
@@ -178,13 +185,49 @@ describe('Farms by account', () => {
     request(app.getHttpServer())
       .post(path + '/m/deletions')
       .set('Origin', origin);
+  it('protects farm settings, versions and pending invitations', async () => {
+    const post = () =>
+      request(app.getHttpServer())
+        .post('/auth/farms/farm-a/settings')
+        .set('Origin', origin);
+    const archive = { action: 'archive', version: 0 };
+    await post().send(archive).expect(401);
+    await post()
+      .set('Cookie', first)
+      .send({ ...archive, ownerId: 'b' })
+      .expect(400);
+    editFarm
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'farm-a', version: 1 }]);
+    await post().set('Cookie', second).send(archive).expect(404);
+    expect(editFarm.mock.calls[0][0].where).toEqual({
+      id: 'farm-a',
+      ownerId: 'b',
+      version: 0,
+      archivedAt: null,
+    });
+    await post().set('Cookie', first).send(archive).expect(409);
+    expect(cancelPending).not.toHaveBeenCalled();
+    await post().set('Cookie', first).send(archive).expect(201);
+    expect(cancelPending).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { farmId: 'farm-a', status: 'pending' },
+      }),
+    );
+  });
   it('only lets the owner delete the current version', async () => {
     await remove().send({ version: 0 }).expect(401);
     findEntry.mockResolvedValueOnce(null);
     await remove().set('Cookie', second).send({ version: 0 }).expect(404);
     expect(findEntry).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { farmId: 'farm-a', id: 'm', farm: { ownerId: 'b' } },
+        where: {
+          seasonNo: 1,
+          farmId: 'farm-a',
+          id: 'm',
+          farm: { ownerId: 'b' },
+        },
       }),
     );
     await remove().set('Cookie', first).send(change).expect(400);
@@ -234,7 +277,12 @@ describe('Farms by account', () => {
     await correct().set('Cookie', second).send(change).expect(404);
     expect(findEntry).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { farmId: 'farm-a', id: 'm', farm: { ownerId: 'b' } },
+        where: {
+          seasonNo: 1,
+          farmId: 'farm-a',
+          id: 'm',
+          farm: { ownerId: 'b' },
+        },
       }),
     );
     expect(addRevision).not.toHaveBeenCalled();
@@ -378,7 +426,7 @@ describe('Farms by account', () => {
     await getEntries().set('Cookie', first).expect(200, [expected]);
     expect(readEntries).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { farmId: 'farm-a', farm: { ownerId: 'a' } },
+        where: { seasonNo: 1, farmId: 'farm-a', farm: { ownerId: 'a' } },
       }),
     );
   });
@@ -421,6 +469,7 @@ describe('Farms by account', () => {
     expect(readEntries).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          seasonNo: 1,
           farmId: 'farm-a',
           farm: {
             OR: [
@@ -447,6 +496,7 @@ describe('Farms by account', () => {
     expect(findEntry).toHaveBeenCalledTimes(2);
     for (const [query] of findEntry.mock.calls)
       expect(query.where).toEqual({
+        seasonNo: 1,
         farmId: 'farm-a',
         id: 'm',
         farm: { ownerId: 'b' },

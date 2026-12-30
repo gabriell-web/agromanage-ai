@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { lockActiveFarm } from './farm-access.js';
 import type { Account } from '../auth/account-session.js';
 import { VerificationMail } from '../auth/verification-mail.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -57,6 +58,7 @@ export class InvitationsService {
     role: FarmRole,
   ) {
     const invitation = await this.atomic(async (tx) => {
+      await lockActiveFarm(tx, farmId);
       const owner = await tx.farm.findFirst({
         where: { id: farmId, ownerId: account.id },
         select: { id: true },
@@ -157,6 +159,7 @@ export class InvitationsService {
   ) {
     const { userId, joinedAt, currentRole, action } = request;
     return this.atomic(async (tx) => {
+      if (action !== 'revoke') await lockActiveFarm(tx, farmId);
       const updated = await tx.farmMember.updateMany({
         where: {
           farmId,
@@ -220,6 +223,7 @@ export class InvitationsService {
       });
       if (!invitation) throw unavailable();
       const { farmId, senderId, role } = invitation;
+      if (status === 'accepted') await lockActiveFarm(tx, farmId);
       const changed = await tx.farmInvitation.updateMany({
         where: { id, ...pending(), ...audience, farm: { ownerId: senderId } },
         data: { status, closedAt: new Date() },

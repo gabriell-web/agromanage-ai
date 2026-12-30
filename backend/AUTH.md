@@ -120,3 +120,46 @@ POST /auth/forgot-password recebe email. A resposta 202 com attemptId é igual p
 POST /auth/reset-password recebe email, attemptId, code e password. Um código de seis dígitos vale por dez minutos, com cinco tentativas e intervalo mínimo de um minuto para reenvio. O novo pedido substitui o anterior. Os códigos ficam na memória do processo, independentes do cadastro. Reiniciar a API invalida os pedidos. O hash anterior deve corresponder ao da conta no momento da atualização. A resposta 204 indica troca e revogação das sessões existentes. É preciso entrar de novo.
 
 Antes de escalar para múltiplas instâncias, planejar estado compartilhado de sessões e tentativas, fila de entrega e monitoramento. test/recovery.e2e-spec.ts usa envio simulado.
+
+## Edição, arquivamento e reabertura de roças
+
+Aplique 010_farm_lifecycle e, como migrador, conceda apenas as colunas usadas pela edição.
+
+```sql
+GRANT UPDATE ("name","crop","municipality","description","version","archivedAt") ON TABLE public."Farm" TO agromanage_app;
+```
+
+POST /auth/farms/:farmId/settings exige a sessão do responsável, a version exibida e action igual a edit, archive ou reopen. Para edit, inclua name, crop, municipality e description. A atualização confere proprietário, versão e estado na mesma escrita. A resposta 409 indica dados desatualizados.
+
+Arquivar cancela os convites pendentes na mesma transação. Participantes ativos continuam consultando lançamentos e a regra de partilha. A API bloqueia gravações financeiras, alteração da regra, edição da roça, novos convites e trocas de papel enquanto arquivada. É possível remover acesso. Reabrir preserva vínculos ativos e não reativa convites. O bloqueio FOR SHARE na roça coordena o arquivamento com gravações concorrentes.
+
+### Colheitas
+GET e POST /auth/farms/:farmId/harvests. Consulta por responsável ou membro ativo, inclusão por responsável ou colaborador em roça ativa. Migração 011 e GRANT SELECT, INSERT ON TABLE public."Harvest" TO agromanage_app. Sem gravação financeira. O POST espera requestId UUID v4, date AAAA-MM-DD, unit (saco, caixa, kg, t), quantityMilli em milésimos da unidade e unitGrams em gramas por embalagem ou null para kg e t. Repetir a chave com os mesmos dados preserva um único registro por roça e autor.
+
+### Vendas
+GET e POST /auth/farms/:farmId/sales. Mesmas permissões de participação das colheitas. Requer 012_sales e SELECT, INSERT em public."Sale" para agromanage_app. POST usa os campos de colheita e priceCents por unidade. O saldo usa gramas por roça a partir dos lançamentos ativos, respeitando o fim de cada dia desde a data da venda. Se insuficiente, a resposta 409 com warning não grava nada. Reenvie os mesmos dados e requestId com confirmation igual ao token recebido somente após confirmação explícita. A API revalida o saldo sob bloqueio da roça. A venda e a receita são atômicas. Correção por cancelamento da receita vinculada pelo responsável e novo registro.
+
+### Safras
+Migração 013_seasons. GRANT SELECT, INSERT ON TABLE public."Season" TO agromanage_app. A migração inclui Safra inicial em cada roça e uma função que cria a primeira safra de roças novas. GET /auth/farms/:farmId/seasons lista as safras por ordem decrescente de criação. POST com name e crop é restrito ao responsável de roça ativa. Lançamentos, correções, exclusões, colheitas e vendas recebem ?season=N. O valor omitido aponta para 1 por compatibilidade. A identificação é composta pelo número e pela roça. A partilha continua configurada por roça.
+
+### Produção e recebimentos
+
+Após 013, aplicar 014_production_flow com a conta migradora e conceder `GRANT SELECT, INSERT ON TABLE public."Receipt" TO agromanage_app;`. As novas colunas em Harvest e Sale usam as permissões das tabelas existentes. Os endpoints abaixo ficam sob `/auth/farms/:farmId` e usam `?season=N`.
+
+- GET sales reúne vendas ativas, parcelas, entradas e saídas físicas da safra. O estoque em gramas considera colheitas menos saídas e vendas ativas. GET harvests continua restrito a colheitas.
+- POST harvests guarda uma colheita sem venda. POST sales pode receber harvestMilli para incluir a colheita inteira no mesmo dia e unidade da venda. O valor vendido nunca supera a colheita nessa modalidade. O registro conjunto cria uma colheita, uma venda e um lançamento de receita numa transação. Sem harvestMilli, vende do estoque com o aviso de falta já existente.
+- Em sales, receivedCents é o pagamento inicial em centavos. Zero indica venda a prazo. Null na consulta indica pagamento desconhecido, inclusive vendas antigas. buyer e dueDate são opcionais. Todos os participantes com acesso de leitura podem ver esses campos. Evite dados pessoais desnecessários.
+- POST sales/receipts usa requestId, saleId, amountCents e date. Cada parcela pertence a uma venda ativa da mesma roça e safra, com pagamento inicial conhecido. Não gera receita adicional. A soma não pode ultrapassar o total, inclusive em acessos simultâneos.
+- POST sales/outflows recebe os campos de colheita, kind (perda, consumo, doacao ou ajuste) e reason obrigatório para ajuste de saída. Exige estoque disponível. Sem efeito financeiro.
+- Reutilize o mesmo requestId UUID v4 ao reenviar a mesma operação. Responsável e colaborador ativo podem registrar em roça ativa. Leitores e participantes de roças arquivadas só consultam.
+- Cancelar venda é uma revisão do lançamento pelo responsável. Com pagamento conhecido positivo, a primeira tentativa retorna 409 e receivedCents. Só reenviar com checkedCents igual ao valor conferido após confirmação explícita. A baixa devolve o peso ao estoque, preserva a colheita e mantém as parcelas no banco. Não há estorno bancário.
+
+Teste de regressão com dados fictícios em banco descartável. Colher 50 sacos de 60 kg e vender 30 a R$ 200 com R$ 2.000 recebidos. Conferir 1.200 kg e R$ 4.000 em aberto. Repetir a requisição e conferir uma venda. Receber o saldo, repetir e conferir uma parcela. Vender mais 5 sacos e registrar consumo de um. Esperado 840 kg, duas receitas somando R$ 7.000 e nenhuma pendência.
+
+### Pagamentos de despesas
+
+Após a migração 014, aplique 015_expense_payments com a conta migradora antes de reiniciar o serviço. Conceda `GRANT SELECT, INSERT ON TABLE public."ExpensePayment" TO agromanage_app;`. A conta de uso mantém as permissões existentes em Movement. O campo initialPaidCents é nulo para pagamentos desconhecidos e zero para despesas a prazo.
+
+Em /auth/farms/:farmId/movements, consulte GET com season=N e payments=1 para receber {rows} com pagamentos. Sem payments=1 a resposta continua em lista. Ao criar uma despesa, envie requestId e initialPaidCents em centavos entre zero e o total. Pagamento inicial positivo usa a data da despesa. POST /auth/farms/:farmId/movements/:movementId/payments?season=N recebe requestId, date e amountCents. Reenvie o mesmo UUID v4 na mesma tentativa. Cada pagamento exige uma despesa ativa com valor inicial conhecido. Não gera outro lançamento. Leitores e membros de roças arquivadas apenas consultam. O autor identifica quem registrou, sem inferir quem financiou.
+
+O responsável pode corrigir descrição, categoria e total respeitando o montante pago. Com pagamentos, a data permanece fixa. A exclusão lógica pede conferência do total pago com checkedCents no reenvio e preserva o histórico. O aplicativo não executa transferências.

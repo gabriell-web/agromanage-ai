@@ -6,6 +6,10 @@ describe('Farm split', () => {
   const findFirst = vi.fn(),
     create = vi.fn();
   const api = new SplitController({
+    $transaction<T>(fn: (tx: unknown) => Promise<T>) {
+      return fn(this);
+    },
+    $queryRaw: vi.fn().mockResolvedValue([{ id: 'f' }]),
     farm: { findFirst },
     farmSplit: { create },
   } as unknown as PrismaService);

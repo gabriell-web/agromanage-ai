@@ -16,6 +16,7 @@ const invite = {
 };
 async function fixture() {
   const db = {
+    $queryRaw: vi.fn().mockResolvedValue([{ id: 'farm' }]),
     farm: { findFirst: vi.fn().mockResolvedValue({ id: 'farm' }) },
     farmInvitation: {
       findFirst: vi.fn(),

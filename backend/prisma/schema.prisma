@@ -12,7 +12,16 @@ datasource db {
   provider = "postgresql"
 }
 
+enum PaymentSource {
+  FARM
+  PERSONAL
+}
+
 model User {
+  initialExpenses Movement[] @relation("InitialPayer")
+  paidExpenses ExpensePayment[] @relation("ExpensePayer")
+  expensePayments ExpensePayment[]
+  receipts        Receipt[]
   id              String             @id @default(uuid())
   email           String             @unique
   passwordHash    String
@@ -25,6 +34,7 @@ model User {
   invitationsSent FarmInvitation[]
   movements       Movement[]
   revisions       MovementRevision[]
+  harvests        Harvest[]
 }
 
 model FarmSplit {
@@ -37,20 +47,38 @@ model FarmSplit {
   @@id([farmId, version])
 }
 
+model Season {
+  farmId    String
+  farm      Farm       @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  number    Int
+  name      String     @db.VarChar(80)
+  crop      String     @db.VarChar(80)
+  createdAt DateTime   @default(now())
+  movements Movement[]
+  harvests  Harvest[]
+
+  @@id([farmId, number])
+  @@unique([farmId, name])
+}
+
 model Farm {
-  id           String   @id @default(uuid())
+  seasons      Season[]
+  version      Int       @default(0)
+  archivedAt   DateTime?
+  id           String    @id @default(uuid())
   ownerId      String
-  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  name         String   @db.VarChar(80)
-  crop         String   @db.VarChar(80)
-  municipality String   @db.VarChar(80)
-  description  String?  @db.VarChar(100)
-  createdAt    DateTime @default(now())
+  owner        User      @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  name         String    @db.VarChar(80)
+  crop         String    @db.VarChar(80)
+  municipality String    @db.VarChar(80)
+  description  String?   @db.VarChar(100)
+  createdAt    DateTime  @default(now())
 
   movements   Movement[]
   members     FarmMember[]
   invitations FarmInvitation[]
   splits      FarmSplit[]
+  harvests    Harvest[]
 
   @@index([ownerId, createdAt])
 }
@@ -104,21 +132,46 @@ enum MovementType {
   despesa
 }
 
-model Movement {
-  authorId    String?
-  author      User?        @relation(fields: [authorId], references: [id], onDelete: Restrict)
-  id          String       @id @default(uuid())
-  farmId      String
-  farm        Farm         @relation(fields: [farmId], references: [id], onDelete: Restrict)
-  type        MovementType
+model ExpensePayment {
+  source PaymentSource?
+  payerId String?
+  payer User? @relation("ExpensePayer", fields: [payerId], references: [id], onDelete: Restrict)
+  id          String   @id
+  movementId  String
+  movement    Movement @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  date        DateTime @db.Date
   amountCents BigInt
-  date        DateTime     @db.Date
-  category    String       @db.VarChar(50)
-  description String?      @db.VarChar(100)
-  createdAt   DateTime     @default(now())
+  createdAt   DateTime @default(now())
 
+  @@index([movementId, date])
+}
+
+model Movement {
+  initialSource PaymentSource?
+  initialPayerId String?
+  initialPayer User? @relation("InitialPayer", fields: [initialPayerId], references: [id], onDelete: Restrict)
+  initialPaidCents BigInt?
+  payments         ExpensePayment[]
+  seasonNo         Int              @default(1)
+  season           Season           @relation(fields: [farmId, seasonNo], references: [farmId, number], onDelete: Restrict)
+  authorId         String?
+  author           User?            @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  id               String           @id @default(uuid())
+  farmId           String
+  farm             Farm             @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  type             MovementType
+  amountCents      BigInt
+  date             DateTime         @db.Date
+  category         String           @db.VarChar(50)
+  description      String?          @db.VarChar(100)
+  createdAt        DateTime         @default(now())
+
+  sale      Sale?
   revisions MovementRevision[]
 
+  @@index([farmId, seasonNo, date])
   @@index([farmId, date, createdAt])
 }
 
@@ -137,4 +190,61 @@ model MovementRevision {
   changedAt   DateTime     @default(now()) @db.Timestamptz(3)
 
   @@id([movementId, version])
+}
+
+enum HarvestUnit {
+  saco
+  caixa
+  kg
+  t
+}
+
+model Receipt {
+  id          String   @id
+  saleId      String
+  sale        Sale     @relation(fields: [saleId], references: [movementId], onDelete: Restrict)
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  date        DateTime @db.Date
+  amountCents BigInt
+  createdAt   DateTime @default(now())
+
+  @@index([saleId, date])
+}
+
+model Sale {
+  harvestId            String?     @unique
+  harvest              Harvest?    @relation(fields: [harvestId], references: [id], onDelete: Restrict)
+  initialReceivedCents BigInt?
+  buyer                String?     @db.VarChar(80)
+  dueDate              DateTime?   @db.Date
+  receipts             Receipt[]
+  movementId           String      @id
+  movement             Movement    @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  unit                 HarvestUnit
+  quantityMilli        BigInt
+  unitGrams            Int?
+  priceCents           BigInt
+  confirmedShortage    Boolean
+}
+
+model Harvest {
+  kind          String      @default("colheita") @db.VarChar(20)
+  reason        String?     @db.VarChar(120)
+  sale          Sale?
+  seasonNo      Int         @default(1)
+  season        Season      @relation(fields: [farmId, seasonNo], references: [farmId, number], onDelete: Restrict)
+  id            String      @id
+  farmId        String
+  farm          Farm        @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  authorId      String
+  author        User        @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  date          DateTime    @db.Date
+  unit          HarvestUnit
+  quantityMilli BigInt
+  unitGrams     Int?
+  createdAt     DateTime    @default(now())
+
+  @@index([farmId, seasonNo, date])
+  @@index([farmId, date])
 }
