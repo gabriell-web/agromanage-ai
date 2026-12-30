@@ -33,7 +33,19 @@ O último comando inclui o manifesto e os ícones em `backend/web`. O diretório
 
 ## Servidor e e-mail
 
-Use o Dockerfile da raiz. A imagem serve a web e a API na mesma origem. Configure o domínio HTTPS antes da primeira publicação. O arquivo railway.json aponta para o teste de disponibilidade. A construção da imagem não executa migrações.
+Use o Dockerfile da raiz. A imagem serve a web e a API na mesma origem. Configure o domínio HTTPS antes da primeira publicação. O arquivo `.railway/railway.ts` configura apenas o serviço `agromanage`. O banco e as variáveis ficam fora dessa configuração. O servidor usa o Dockerfile da raiz, verifica `/ready` por até 120 segundos e permite até três tentativas de reinício em caso de falha. A construção da imagem não executa migrações.
+
+Para revisar a configuração do Railway, abra a raiz do repositório com a conta conectada ao projeto `agromanage-piloto`. O ambiente do piloto chama-se `production` no Railway. O comando de planejamento mostra uma prévia, sem publicar a aplicação.
+
+```powershell
+npm ci --prefix .railway --ignore-scripts
+npx.cmd --yes @railway/cli@5.91.2 status
+npx.cmd --yes @railway/cli@5.91.2 config plan --environment production
+```
+
+Confira projeto, serviço e mudanças antes de executar `config apply`. O plano deve manter as variáveis fora do gerenciamento e preservar o banco, o volume e o endereço. Se o Windows não localizar a versão da ferramenta, use o executável `railway.exe` no PATH da sessão.
+
+O teste gratuito do Railway restringe SMTP. Para os códigos de cadastro e recuperação, configure o remetente verificado em `SMTP_FROM` e uma chave da API da Brevo em `BREVO_API_KEY` nas variáveis privadas do serviço web. Não use valores fictícios para liberar o acesso. Após a publicação, teste o envio e a recuperação com destinatário autorizado antes de distribuir o aplicativo.
 
 | Variável | Onde configurar | Uso |
 | --- | --- | --- |
