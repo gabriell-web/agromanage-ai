@@ -17,7 +17,8 @@ export class ReadyController {
   @Header('Cache-Control', 'no-store')
   async ready() {
     try {
-      await this.db.$queryRaw`SELECT 1 FROM "LoginSession" LIMIT 0`;
+      await this.db
+        .$queryRaw`SELECT 1 FROM "LoginSession" CROSS JOIN "ProfilePhoto" LIMIT 0`;
     } catch {
       throw new ServiceUnavailableException(
         'Serviço temporariamente indisponível.',

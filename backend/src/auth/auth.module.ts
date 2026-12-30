@@ -60,7 +60,9 @@ import { VerificationMail } from './verification-mail.js';
     {
       provide: PHOTO_DIR,
       useValue:
-        process.env.PHOTO_DIR || join(homedir(), '.agromanage', 'photos'),
+        process.env.NODE_ENV === 'production'
+          ? null
+          : process.env.PHOTO_DIR || join(homedir(), '.agromanage', 'photos'),
     },
     VerificationCodes,
     VerificationMail,

@@ -27,7 +27,7 @@ export class CloseAccountController {
     @Inject(PrismaService) private readonly db: PrismaService,
     @Inject(PasswordHasher) private readonly hasher: PasswordHasher,
     @Inject(SessionService) private readonly sessions: SessionService,
-    @Inject(PHOTO_DIR) private readonly photos: string,
+    @Inject(PHOTO_DIR) private readonly photos: string | null,
   ) {}
   @Post('close-account')
   @HttpCode(204)
@@ -71,7 +71,8 @@ export class CloseAccountController {
         },
       });
       if (removed.count !== 1) throw new ConflictException();
-      await rm(photoPath(this.photos, account.id), { force: true });
+      if (this.photos !== null)
+        await rm(photoPath(this.photos, account.id), { force: true });
     });
     await this.sessions.revokeAll(account.id);
   }

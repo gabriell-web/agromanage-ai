@@ -9,4 +9,5 @@ GRANT UPDATE ("name","crop","municipality","description","version","archivedAt")
 GRANT UPDATE ("status", "closedAt") ON TABLE public."FarmInvitation" TO agromanage_app;
 GRANT UPDATE ("role", "joinedAt", "revokedAt") ON TABLE public."FarmMember" TO agromanage_app;
 GRANT SELECT, INSERT, DELETE, UPDATE ("lastActiveAt") ON TABLE public."LoginSession" TO agromanage_app;
+GRANT SELECT, INSERT, DELETE, UPDATE ("jpeg") ON TABLE public."ProfilePhoto" TO agromanage_app;
 COMMIT;

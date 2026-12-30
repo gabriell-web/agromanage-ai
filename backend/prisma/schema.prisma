@@ -31,7 +31,14 @@ model LoginSession {
   @@index([expiresAt])
 }
 
+model ProfilePhoto {
+  userId String @id
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jpeg   Bytes
+}
+
 model User {
+  photo ProfilePhoto?
   sessions LoginSession[]
   initialExpenses Movement[] @relation("InitialPayer")
   paidExpenses ExpensePayment[] @relation("ExpensePayer")

@@ -20,8 +20,7 @@ COPY backend/package*.json ./
 RUN npm ci --omit=dev --no-audit && npm cache clean --force
 COPY --from=build /app/backend/dist ./dist
 COPY --from=build /app/backend/web ./web
-RUN mkdir -p /data/photos && chown -R node:node /data
 USER node
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PHOTO_DIR=/data/photos
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 EXPOSE 3000
 CMD ["node","dist/pilot.js"]

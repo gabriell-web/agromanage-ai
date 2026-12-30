@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -82,10 +83,27 @@ try {
   const a = await create(),
     b = await create();
   const session = await login(a);
+  const makePhoto = async (background) => ({
+    photo: (
+      await sharp({
+        create: { width: 16, height: 16, channels: 3, background },
+      })
+        .jpeg()
+        .toBuffer()
+    ).toString('base64'),
+  });
+  const photo = async (token, body) =>
+    (await call('/auth/photo', token, body)).json();
+  const green = await makePhoto('green');
+  const first = await photo(session, green);
+  assert.ok(first.photo);
+  const saved = await photo(session, await makePhoto('blue'));
+  assert.ok(saved.photo && saved.photo !== first.photo);
   assert.equal((await (await call('/auth/me', session)).json()).name, name);
   await stop();
   await start();
   await call('/auth/me', session);
+  assert.deepEqual(await photo(session), saved);
   console.log('Web, secure cookie and restart OK');
   const farm = await (
     await call(
@@ -96,6 +114,11 @@ try {
     )
   ).json();
   const other = await login(b);
+  assert.deepEqual(await photo(other), { photo: null });
+  await photo(other, green);
+  await photo(other, { photo: null });
+  assert.deepEqual(await photo(other), { photo: null });
+  assert.deepEqual(await photo(other, green), first);
   await call(
     '/auth/farms/' + farm.id + '/movements?payments=1',
     other,
@@ -122,6 +145,9 @@ try {
   );
   await call('/auth/me', other, undefined, 401);
   assert.equal(await db.user.count({ where: { id: b.id } }), 0);
+  assert.equal(await db.profilePhoto.count({ where: { userId: b.id } }), 0);
+  assert.deepEqual(await photo(session), saved);
+  console.log('Photo persistence, isolation, replacement and removal OK');
   await call('/auth/logout', session, {}, 204);
   await call('/auth/me', session, undefined, 401);
   console.log('Isolation, linked account protection, deletion and logout OK');
