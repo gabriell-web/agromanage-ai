@@ -3,3 +3,10 @@ Thumbs.db
 node_modules/
 .env
 .env.*
+*.dump
+*.backup
+*.apk
+*.aab
+*.keystore
+*.jks
+credentials.json

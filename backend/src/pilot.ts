@@ -7,13 +7,15 @@ import { access, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { AuthModule } from './auth/auth.module.js';
 import { VerificationMail } from './auth/verification-mail.js';
+import { ReadyController } from './ready.controller.js';
+import { PrismaModule } from './prisma/prisma.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { allowLocalExpo } from './local-expo.js';
 
 @Module({
-  imports: [AuthModule],
-  controllers: [AppController],
+  imports: [PrismaModule, AuthModule],
+  controllers: [AppController, ReadyController],
   providers: [AppService],
 })
 class PilotModule {}

@@ -1,5 +1,7 @@
 # AgroManage AI
 
+[Preparação e validação da versão piloto para web e Android](docs/piloto.md)
+
 <div align="center">
 <img src="assets/logo-agromanage-ai.png" width="150" alt="Logo AgroManage AI">
 
