@@ -5,11 +5,14 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "plugins": [
-      ["expo-image-picker", {
-        "photosPermission": "Escolha uma imagem para sua foto de perfil.",
-        "cameraPermission": false,
-        "microphonePermission": false
-      }]
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Escolha uma imagem para sua foto de perfil.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ]
     ],
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -30,7 +33,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "860d917a-7ee1-49b7-8d32-15fe3374497c"
+      }
+    },
+    "owner": "gabriel_087"
   }
 }
-
